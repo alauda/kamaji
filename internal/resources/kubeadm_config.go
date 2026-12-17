@@ -7,6 +7,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
@@ -26,6 +27,9 @@ type KubeadmConfigResource struct {
 	Client       client.Client
 	ETCDs        []string
 	TmpDirectory string
+	// CertificateValidityPeriod and CACertificateValidityPeriod override the kubeadm defaults when greater than zero.
+	CertificateValidityPeriod   time.Duration
+	CACertificateValidityPeriod time.Duration
 }
 
 func (r *KubeadmConfigResource) GetHistogram() prometheus.Histogram {
@@ -198,6 +202,8 @@ func (r *KubeadmConfigResource) mutate(ctx context.Context, tenantControlPlane *
 		if err != nil {
 			return err
 		}
+
+		config.SetCertificateValidityPeriods(r.CertificateValidityPeriod, r.CACertificateValidityPeriod)
 		if r.resource.Data, err = kubeadm.GetKubeadmInitConfigurationMap(*config); err != nil {
 			logger.Error(err, "cannot retrieve kubeadm init configuration")
 

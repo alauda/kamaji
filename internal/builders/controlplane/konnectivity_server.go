@@ -31,7 +31,10 @@ const (
 	konnectivityServerKubeconfigVolume = "konnectivity-server-kubeconfig"
 )
 
-type Konnectivity struct{}
+type Konnectivity struct {
+	// ImagePullPolicy of the konnectivity-server container, defaulting to Always.
+	ImagePullPolicy corev1.PullPolicy
+}
 
 func (k Konnectivity) serverVersion(tcpVersion, addonVersion string) string {
 	if addonVersion != "" {
@@ -123,7 +126,7 @@ func (k Konnectivity) buildKonnectivityContainer(tcpVersion string, addon *kamaj
 			ReadOnly:  false,
 		},
 	}
-	podSpec.Containers[index].ImagePullPolicy = corev1.PullAlways
+	podSpec.Containers[index].ImagePullPolicy = imagePullPolicy(k.ImagePullPolicy)
 	podSpec.Containers[index].Resources = corev1.ResourceRequirements{
 		Limits:   nil,
 		Requests: nil,

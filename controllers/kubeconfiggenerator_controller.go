@@ -288,7 +288,7 @@ func (r *KubeconfigGeneratorReconciler) generate(ctx context.Context, generator 
 			Organization: groups.UnsortedList(),
 			Usages:       []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		},
-		NotAfter:            time.Now().UTC().Add(kubeadmconstants.CertificateValidityPeriod),
+		NotAfter:            time.Now().UTC().Add(config.CertificateValidityPeriod()),
 		EncryptionAlgorithm: config.InitConfiguration.ClusterConfiguration.EncryptionAlgorithm,
 	}
 

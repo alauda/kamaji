@@ -8,6 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,6 +25,10 @@ type KubernetesDeploymentResource struct {
 	DataStore          kamajiv1alpha1.DataStore
 	DataStoreOverrides []builder.DataStoreOverrides
 	KineContainerImage string
+	// See the builder.Deployment fields.
+	TerminationGracePeriodSeconds *int64
+	APIServerLivenessProbePath    string
+	ImagePullPolicy               corev1.PullPolicy
 }
 
 func (r *KubernetesDeploymentResource) GetHistogram() prometheus.Histogram {
@@ -69,10 +74,13 @@ func (r *KubernetesDeploymentResource) Define(_ context.Context, tenantControlPl
 func (r *KubernetesDeploymentResource) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) controllerutil.MutateFn {
 	return func() error {
 		(builder.Deployment{
-			Client:             r.Client,
-			DataStore:          r.DataStore,
-			KineContainerImage: r.KineContainerImage,
-			DataStoreOverrides: r.DataStoreOverrides,
+			Client:                        r.Client,
+			DataStore:                     r.DataStore,
+			KineContainerImage:            r.KineContainerImage,
+			DataStoreOverrides:            r.DataStoreOverrides,
+			TerminationGracePeriodSeconds: r.TerminationGracePeriodSeconds,
+			APIServerLivenessProbePath:    r.APIServerLivenessProbePath,
+			ImagePullPolicy:               r.ImagePullPolicy,
 		}).Build(ctx, r.resource, *tenantControlPlane)
 
 		return controllerutil.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())

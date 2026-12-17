@@ -5,6 +5,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -86,6 +88,11 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 		disableTelemetry              bool
 		enableGatewayAPI              bool
 		certificateExpirationDeadline time.Duration
+		certificateValidityPeriod     time.Duration
+		caCertificateValidityPeriod   time.Duration
+		terminationGracePeriod        time.Duration
+		apiServerLivenessProbePath    string
+		imagePullPolicy               string
 
 		webhookCAPath string
 	)
@@ -106,6 +113,13 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 
 			if certificateExpirationDeadline < 24*time.Hour {
 				return fmt.Errorf("certificate expiration deadline must be at least 24 hours")
+			}
+
+			if err = errors.Join(
+				checkCertificateValidityPeriods(certificateValidityPeriod, caCertificateValidityPeriod, certificateExpirationDeadline),
+				checkControlPlaneDeploymentFlags(terminationGracePeriod, apiServerLivenessProbePath, imagePullPolicy),
+			); err != nil {
+				return err
 			}
 
 			if webhookCABundle, err = os.ReadFile(webhookCAPath); err != nil {
@@ -224,10 +238,15 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 				Client:    mgr.GetClient(),
 				APIReader: mgr.GetAPIReader(),
 				Config: controllers.TenantControlPlaneReconcilerConfig{
-					DefaultDataStoreName:    datastore,
-					KineContainerImage:      kineImage,
-					TmpBaseDirectory:        tmpDirectory,
-					CertExpirationThreshold: certificateExpirationDeadline,
+					DefaultDataStoreName:          datastore,
+					KineContainerImage:            kineImage,
+					TmpBaseDirectory:              tmpDirectory,
+					CertExpirationThreshold:       certificateExpirationDeadline,
+					CertificateValidityPeriod:     certificateValidityPeriod,
+					CACertificateValidityPeriod:   caCertificateValidityPeriod,
+					TerminationGracePeriodSeconds: gracePeriodSeconds(terminationGracePeriod),
+					APIServerLivenessProbePath:    apiServerLivenessProbePath,
+					ImagePullPolicy:               corev1.PullPolicy(imagePullPolicy),
 				},
 				ReconcileTimeout:        controllerReconcileTimeout,
 				CertificateChan:         certChannel,
@@ -322,8 +341,11 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 					handlers.TenantControlPlaneDeployment{
 						Client: mgr.GetClient(),
 						DeploymentBuilder: controlplane.Deployment{
-							Client:             mgr.GetClient(),
-							KineContainerImage: kineImage,
+							Client:                        mgr.GetClient(),
+							KineContainerImage:            kineImage,
+							TerminationGracePeriodSeconds: gracePeriodSeconds(terminationGracePeriod),
+							APIServerLivenessProbePath:    apiServerLivenessProbePath,
+							ImagePullPolicy:               corev1.PullPolicy(imagePullPolicy),
 						},
 					},
 					handlers.TenantControlPlaneGatewayValidation{
@@ -404,6 +426,11 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 	cmd.Flags().BoolVar(&enableGatewayAPI, "enable-gateway-api", false, "Enable the Gateway API support: the Gateway API CRDs must be installed before Kamaji starts.")
 	cmd.Flags().BoolVar(&disableTelemetry, "disable-telemetry", false, "Disable the analytics traces collection.")
 	cmd.Flags().DurationVar(&certificateExpirationDeadline, "certificate-expiration-deadline", 24*time.Hour, "Define the deadline upon certificate expiration to start the renewal process, cannot be less than a 24 hours.")
+	cmd.Flags().DurationVar(&certificateValidityPeriod, "certificate-validity-period", 0, "Validity of the Tenant Control Plane certificates and kubeconfig client certificates issued by Kamaji, applied when issued or rotated: zero keeps the kubeadm default (1 year).")
+	cmd.Flags().DurationVar(&caCertificateValidityPeriod, "ca-certificate-validity-period", 0, "Validity of the Tenant Control Plane CAs issued by Kamaji: zero keeps the kubeadm default (10 years).")
+	cmd.Flags().DurationVar(&terminationGracePeriod, "control-plane-termination-grace-period", 30*time.Second, "Termination grace period of the Tenant Control Plane Pods, in whole seconds.")
+	cmd.Flags().StringVar(&apiServerLivenessProbePath, "apiserver-liveness-probe-path", "/livez", "HTTP path of the kube-apiserver liveness probe, such as /livez?exclude=etcd to not restart the kube-apiserver on DataStore failures.")
+	cmd.Flags().StringVar(&imagePullPolicy, "control-plane-image-pull-policy", string(corev1.PullAlways), "Image pull policy of the kube-apiserver, kine, and konnectivity-server containers, one of Always, IfNotPresent, or Never.")
 
 	cobra.OnInitialize(func() {
 		viper.AutomaticEnv()

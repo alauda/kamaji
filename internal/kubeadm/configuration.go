@@ -6,7 +6,9 @@ package kubeadm
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	"k8s.io/kubernetes/cmd/kubeadm/app/componentconfigs"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
@@ -120,4 +122,26 @@ func GetKubeadmInitConfigurationFromMap(conf map[string]string) (*Configuration,
 	)
 
 	return &Configuration{InitConfiguration: initConfiguration}, nil
+}
+
+// SetCertificateValidityPeriods overrides the validity of the certificates and of the CAs issued from the
+// configuration: a zero value keeps the kubeadm default.
+func (c *Configuration) SetCertificateValidityPeriods(certificate, ca time.Duration) {
+	if certificate > 0 {
+		c.InitConfiguration.CertificateValidityPeriod = &metav1.Duration{Duration: certificate}
+	}
+
+	if ca > 0 {
+		c.InitConfiguration.CACertificateValidityPeriod = &metav1.Duration{Duration: ca}
+	}
+}
+
+// CertificateValidityPeriod returns the validity of the certificates issued from the configuration,
+// falling back to the kubeadm default.
+func (c *Configuration) CertificateValidityPeriod() time.Duration {
+	if c.InitConfiguration.CertificateValidityPeriod != nil {
+		return c.InitConfiguration.CertificateValidityPeriod.Duration
+	}
+
+	return kubeadmconstants.CertificateValidityPeriod
 }
