@@ -141,7 +141,8 @@ type Deployment struct {
 	DataStore          kamajiv1alpha1.DataStore
 	DataStoreOverrides []DataStoreOverrides
 	Client             client.Client
-	// TerminationGracePeriodSeconds of the control plane Pod: nil keeps the Kubernetes default.
+	// TerminationGracePeriodSeconds of the control plane Pod: nil leaves the current value,
+	// which is the Kubernetes default on creation, as upstream never sets it.
 	TerminationGracePeriodSeconds *int64
 	// APIServerLivenessProbePath is the kube-apiserver liveness probe path, defaulting to /livez.
 	APIServerLivenessProbePath string

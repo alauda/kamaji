@@ -39,11 +39,9 @@
 - `KubeconfigGenerator` 签发的 kubeconfig 原先直接使用 1 年常量，改为读取所属 TCP kubeadm 配置中的有效期。
 - 不变的部分：`DataStore` etcd 客户端证书和 Konnectivity 证书已由 Kamaji 固定为 10 年；worker kubelet 证书由 kube-controller-manager 的 `--cluster-signing-duration` 控制，通过 `extraArgs` 配置，不属于本改造。
 
-存量集群：设置参数后，每个 TCP 的 kubeadm 配置发生变化，Kamaji 随即执行以下动作，均不触发控制面滚动：
+存量集群：设置参数后只更新每个 TCP 保存的 kubeadm 配置。Kamaji 的 kubeadm 配置校验和不包含有效期所在的 `ClusterConfiguration`，因此不会重签证书或 kubeconfig，不会重新上传租户的 `kubeadm-config`，也不会触发控制面滚动。已签发的 1 年证书和 kubeconfig 到达 `--certificate-expiration-deadline` 时轮转，此后签发的为 10 年。
 
-- 用原 CA 重新签发一次控制面 kubeconfig（admin、controller-manager、scheduler 等），新证书为 10 年，旧 kubeconfig 在原有效期内仍可用。
-- 重新执行一次上传 kubeadm 配置等 kubeadm 阶段，属幂等操作。
-- CA 和 apiserver 等证书不立即重签，到达 `--certificate-expiration-deadline` 时由证书轮转逻辑重新签发，新证书为 10 年。
+叶证书的实际有效期不超过签发它的 CA：kubeadm 不按 CA 截断叶证书的到期时间，CA 过期后叶证书无法通过校验；Kamaji 在 CA 到期前轮转 CA 并重签全部证书。存量集群的 CA 剩余有效期不足 10 年，其叶证书的有效期实际以 CA 为准。
 
 ### 3.2 控制面 Pod 优雅退出时间
 
@@ -82,8 +80,10 @@
 ## 4. 升级影响
 
 - 插件升级到本版本并设置上述参数后，Kamaji 会为每个存量 TCP 重新生成控制面 Deployment，§3.2 至 §3.4 会改变 Pod 模板，所有 HCP 控制面滚动一次。需在维护窗口内升级插件。
-- §3.1 不改变 Pod 模板，不触发滚动；存量 kubeconfig 和证书按 §3.1 所述更新。
-- 回退到上游镜像或去掉参数后，行为恢复为上游默认，同样触发一次控制面滚动；已签发的 10 年证书继续有效。
+- §3.1 不触发滚动，存量证书和 kubeconfig 按 §3.1 所述在轮转时更新。
+- 在本版本上去掉参数后恢复默认值，触发一次控制面滚动。
+- 回退到上游镜像时，探针路径和拉取策略恢复上游默认；上游不写 `terminationGracePeriodSeconds`，存量 Deployment 保留 135 秒，需要手动改回。
+- 两种回退方式下，已签发的 10 年证书都继续有效。
 
 ## 5. 验证
 
@@ -93,7 +93,7 @@
 | §3.2 | 检查控制面 Deployment 的 `terminationGracePeriodSeconds` 为 135；启用 K3 参数后滚动控制面，观察客户端请求失败和 Pod 退出时间 |
 | §3.3 | 检查 kube-apiserver liveness 探针路径；停掉一个 etcd 成员或注入网络延迟，确认 kube-apiserver 不因 liveness 失败重启 |
 | §3.4 | 检查三类容器的 `imagePullPolicy`；镜像已在节点上时断开镜像仓库，删除控制面 Pod 后能正常重建 |
-| 全部 | 不设置新参数时，生成的 Deployment 与上游 `26.12.3-edge` 一致（单元测试覆盖） |
+| 全部 | 单元测试覆盖默认值下三个定制字段与上游一致；整份 Deployment 与上游的比对在部署验证中进行 |
 
 ## 6. 不在本仓库处理的需求
 

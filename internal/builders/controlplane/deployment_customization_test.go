@@ -106,6 +106,15 @@ var _ = Describe("Controlplane Deployment customization", func() {
 		Expect(apiServer.LivenessProbe.PeriodSeconds).To(BeEquivalentTo(60))
 	})
 
+	It("keeps the current grace period of an existing Deployment when unset, as upstream does", func() {
+		deployment := &appsv1.Deployment{}
+		d.TerminationGracePeriodSeconds = pointer.To(int64(135))
+		build(deployment)
+
+		d.TerminationGracePeriodSeconds = nil
+		Expect(build(deployment).TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(135)))
+	})
+
 	It("restores the configured grace period on an existing Deployment", func() {
 		deployment := &appsv1.Deployment{}
 		d.TerminationGracePeriodSeconds = pointer.To(int64(135))
