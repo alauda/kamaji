@@ -30,7 +30,7 @@
 | `--certificate-validity-period` | `0`，即 kubeadm 默认 1 年 | `87600h` |
 | `--ca-certificate-validity-period` | `0`，即 kubeadm 默认 10 年 | `87600h` |
 
-证书有效期必须大于 `--certificate-expiration-deadline`（否则每次调谐都会轮转），且不超过 CA 有效期，否则 Kamaji 启动失败。
+证书有效期必须大于 `--certificate-expiration-deadline`（否则每次调谐都会轮转），且不超过 CA 有效期，否则 Kamaji 启动失败。单独部署的 kubeconfig-generator 有自己的 `--certificate-expiration-deadline`，不做该校验，取值也须小于证书有效期。
 
 行为：
 
@@ -39,9 +39,11 @@
 - `KubeconfigGenerator` 签发的 kubeconfig 原先直接使用 1 年常量，改为读取所属 TCP kubeadm 配置中的有效期。
 - 不变的部分：`DataStore` etcd 客户端证书和 Konnectivity 证书已由 Kamaji 固定为 10 年；worker kubelet 证书由 kube-controller-manager 的 `--cluster-signing-duration` 控制，通过 `extraArgs` 配置，不属于本改造。
 
-存量集群：设置参数后只更新每个 TCP 保存的 kubeadm 配置。Kamaji 的 kubeadm 配置校验和不包含有效期所在的 `ClusterConfiguration`，因此不会重签证书或 kubeconfig，不会重新上传租户的 `kubeadm-config`，也不会触发控制面滚动。已签发的 1 年证书和 kubeconfig 到达 `--certificate-expiration-deadline` 时轮转，此后签发的为 10 年。
+存量集群：设置参数后，每个 TCP 保存的 kubeadm 配置写入两个有效期字段；租户集群的 `kube-system/kubeadm-config` 在下一次同步（包括 Kamaji 重启后）时随之更新，worker 不从中读取证书有效期。Kamaji 的 kubeadm 配置校验和不包含有效期所在的 `ClusterConfiguration`，因此不会重签证书或 kubeconfig，也不会触发控制面滚动。已签发的 1 年证书和 kubeconfig 到达 `--certificate-expiration-deadline` 时轮转，此后签发的为 10 年。
 
 叶证书的实际有效期不超过签发它的 CA：kubeadm 不按 CA 截断叶证书的到期时间，CA 过期后叶证书无法通过校验；Kamaji 在 CA 到期前轮转 CA 并重签全部证书。存量集群的 CA 剩余有效期不足 10 年，其叶证书的有效期实际以 CA 为准。
+
+CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐。存量集群上 10 年叶证书的轮转时间晚于 CA 到期，CA 能否按时轮转取决于周期性调谐，因此 `--cache-resync-period`（默认 10 小时）必须小于 `--certificate-expiration-deadline`（默认 24 小时）。上游也依赖周期性调谐轮转 CA，本改造不改变该机制。
 
 ### 3.2 控制面 Pod 优雅退出时间
 
