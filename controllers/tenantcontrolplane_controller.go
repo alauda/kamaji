@@ -70,6 +70,9 @@ type TenantControlPlaneReconcilerConfig struct {
 	KineContainerImage      string
 	TmpBaseDirectory        string
 	CertExpirationThreshold time.Duration
+	// CertificateValidityPeriod and CACertificateValidityPeriod override the kubeadm defaults when greater than zero.
+	CertificateValidityPeriod   time.Duration
+	CACertificateValidityPeriod time.Duration
 }
 
 //+kubebuilder:rbac:groups=kamaji.clastix.io,resources=tenantcontrolplanes,verbs=get;list;watch;create;update;patch;delete

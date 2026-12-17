@@ -86,6 +86,8 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 		disableTelemetry              bool
 		enableGatewayAPI              bool
 		certificateExpirationDeadline time.Duration
+		certificateValidityPeriod     time.Duration
+		caCertificateValidityPeriod   time.Duration
 
 		webhookCAPath string
 	)
@@ -106,6 +108,10 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 
 			if certificateExpirationDeadline < 24*time.Hour {
 				return fmt.Errorf("certificate expiration deadline must be at least 24 hours")
+			}
+
+			if err = checkCertificateValidityPeriods(certificateValidityPeriod, caCertificateValidityPeriod, certificateExpirationDeadline); err != nil {
+				return err
 			}
 
 			if webhookCABundle, err = os.ReadFile(webhookCAPath); err != nil {
@@ -224,10 +230,12 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 				Client:    mgr.GetClient(),
 				APIReader: mgr.GetAPIReader(),
 				Config: controllers.TenantControlPlaneReconcilerConfig{
-					DefaultDataStoreName:    datastore,
-					KineContainerImage:      kineImage,
-					TmpBaseDirectory:        tmpDirectory,
-					CertExpirationThreshold: certificateExpirationDeadline,
+					DefaultDataStoreName:        datastore,
+					KineContainerImage:          kineImage,
+					TmpBaseDirectory:            tmpDirectory,
+					CertExpirationThreshold:     certificateExpirationDeadline,
+					CertificateValidityPeriod:   certificateValidityPeriod,
+					CACertificateValidityPeriod: caCertificateValidityPeriod,
 				},
 				ReconcileTimeout:        controllerReconcileTimeout,
 				CertificateChan:         certChannel,
@@ -404,6 +412,8 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 	cmd.Flags().BoolVar(&enableGatewayAPI, "enable-gateway-api", false, "Enable the Gateway API support: the Gateway API CRDs must be installed before Kamaji starts.")
 	cmd.Flags().BoolVar(&disableTelemetry, "disable-telemetry", false, "Disable the analytics traces collection.")
 	cmd.Flags().DurationVar(&certificateExpirationDeadline, "certificate-expiration-deadline", 24*time.Hour, "Define the deadline upon certificate expiration to start the renewal process, cannot be less than a 24 hours.")
+	cmd.Flags().DurationVar(&certificateValidityPeriod, "certificate-validity-period", 0, "Validity of the Tenant Control Plane certificates and kubeconfig client certificates issued by Kamaji, applied when issued or rotated: zero keeps the kubeadm default (1 year).")
+	cmd.Flags().DurationVar(&caCertificateValidityPeriod, "ca-certificate-validity-period", 0, "Validity of the Tenant Control Plane CAs issued by Kamaji: zero keeps the kubeadm default (10 years).")
 
 	cobra.OnInitialize(func() {
 		viper.AutomaticEnv()

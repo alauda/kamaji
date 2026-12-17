@@ -59,7 +59,7 @@ func GetResources(ctx context.Context, config GroupResourceBuilderConfiguration)
 	resources = append(resources, getDataStoreMigratingResources(config.client, config.KamajiNamespace, config.KamajiMigrateImage, config.KamajiServiceAccount, config.KamajiService, config.KamajiMigrateCABundle)...)
 	resources = append(resources, getUpgradeResources(config.client)...)
 	resources = append(resources, getKubernetesServiceResources(config.client)...)
-	resources = append(resources, getKubeadmConfigResources(config.client, getTmpDirectory(config.tcpReconcilerConfig.TmpBaseDirectory, config.tenantControlPlane), config.DataStore)...)
+	resources = append(resources, getKubeadmConfigResources(config.client, config.tcpReconcilerConfig, getTmpDirectory(config.tcpReconcilerConfig.TmpBaseDirectory, config.tenantControlPlane), config.DataStore)...)
 	resources = append(resources, getKubernetesCertificatesResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
 	resources = append(resources, getKubeconfigResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
 	resources = append(resources, getKubernetesStorageResources(config.client, config.Connection, config.DataStore, config.ExpirationThreshold)...)
@@ -154,7 +154,7 @@ func getKonnectivityGatewayResources(c client.Client) []resources.Resource {
 	}
 }
 
-func getKubeadmConfigResources(c client.Client, tmpDirectory string, dataStore kamajiv1alpha1.DataStore) []resources.Resource {
+func getKubeadmConfigResources(c client.Client, tcpReconcilerConfig TenantControlPlaneReconcilerConfig, tmpDirectory string, dataStore kamajiv1alpha1.DataStore) []resources.Resource {
 	var endpoints []string
 
 	switch dataStore.Spec.Driver {
@@ -166,9 +166,11 @@ func getKubeadmConfigResources(c client.Client, tmpDirectory string, dataStore k
 
 	return []resources.Resource{
 		&resources.KubeadmConfigResource{
-			ETCDs:        endpoints,
-			Client:       c,
-			TmpDirectory: tmpDirectory,
+			ETCDs:                       endpoints,
+			Client:                      c,
+			TmpDirectory:                tmpDirectory,
+			CertificateValidityPeriod:   tcpReconcilerConfig.CertificateValidityPeriod,
+			CACertificateValidityPeriod: tcpReconcilerConfig.CACertificateValidityPeriod,
 		},
 	}
 }
