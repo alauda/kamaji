@@ -141,6 +141,35 @@ type Deployment struct {
 	DataStore          kamajiv1alpha1.DataStore
 	DataStoreOverrides []DataStoreOverrides
 	Client             client.Client
+	// TerminationGracePeriodSeconds of the control plane Pod: nil keeps the Kubernetes default.
+	TerminationGracePeriodSeconds *int64
+	// APIServerLivenessProbePath is the kube-apiserver liveness probe path, defaulting to /livez.
+	APIServerLivenessProbePath string
+	// ImagePullPolicy of the kube-apiserver, kine, and konnectivity-server containers, defaulting to Always.
+	ImagePullPolicy corev1.PullPolicy
+}
+
+// imagePullPolicy returns the pull policy of the containers Kamaji pulls with Always by default.
+func imagePullPolicy(policy corev1.PullPolicy) corev1.PullPolicy {
+	if policy == "" {
+		return corev1.PullAlways
+	}
+
+	return policy
+}
+
+func (d Deployment) apiServerLivenessProbePath() string {
+	if d.APIServerLivenessProbePath == "" {
+		return "/livez"
+	}
+
+	return d.APIServerLivenessProbePath
+}
+
+func (d Deployment) setTerminationGracePeriod(podSpec *corev1.PodSpec) {
+	if d.TerminationGracePeriodSeconds != nil {
+		podSpec.TerminationGracePeriodSeconds = pointer.To(*d.TerminationGracePeriodSeconds)
+	}
 }
 
 func (d Deployment) Build(ctx context.Context, deployment *appsv1.Deployment, tenantControlPlane kamajiv1alpha1.TenantControlPlane) {
@@ -176,7 +205,8 @@ func (d Deployment) Build(ctx context.Context, deployment *appsv1.Deployment, te
 	d.setAdditionalVolumes(&deployment.Spec.Template.Spec, tenantControlPlane)
 	d.setVolumes(&deployment.Spec.Template.Spec, tenantControlPlane)
 	d.setServiceAccount(&deployment.Spec.Template.Spec, tenantControlPlane)
-	Konnectivity{}.Build(deployment, tenantControlPlane)
+	d.setTerminationGracePeriod(&deployment.Spec.Template.Spec)
+	Konnectivity{ImagePullPolicy: d.ImagePullPolicy}.Build(deployment, tenantControlPlane)
 	d.Client.Scheme().Default(deployment)
 }
 
@@ -691,7 +721,7 @@ func (d Deployment) buildKubeAPIServer(podSpec *corev1.PodSpec, tenantControlPla
 	podSpec.Containers[index].Args = args
 	podSpec.Containers[index].Image = tenantControlPlane.Spec.ControlPlane.Deployment.RegistrySettings.KubeAPIServerImage(tenantControlPlane.Spec.Kubernetes.Version)
 	podSpec.Containers[index].Command = []string{"kube-apiserver"}
-	podSpec.Containers[index].LivenessProbe = defaultProbe("/livez", tenantControlPlane.Spec.NetworkProfile.Port)
+	podSpec.Containers[index].LivenessProbe = defaultProbe(d.apiServerLivenessProbePath(), tenantControlPlane.Spec.NetworkProfile.Port)
 	podSpec.Containers[index].ReadinessProbe = defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
 	podSpec.Containers[index].StartupProbe = defaultProbe("/livez", tenantControlPlane.Spec.NetworkProfile.Port)
 
@@ -705,7 +735,7 @@ func (d Deployment) buildKubeAPIServer(podSpec *corev1.PodSpec, tenantControlPla
 		podSpec.Containers[index].SecurityContext = nil
 	}
 
-	podSpec.Containers[index].ImagePullPolicy = corev1.PullAlways
+	podSpec.Containers[index].ImagePullPolicy = imagePullPolicy(d.ImagePullPolicy)
 	// Volume mounts
 	var extraVolumeMounts []corev1.VolumeMount
 
@@ -1185,7 +1215,7 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 		},
 	}
 
-	podSpec.Containers[index].ImagePullPolicy = corev1.PullAlways
+	podSpec.Containers[index].ImagePullPolicy = imagePullPolicy(d.ImagePullPolicy)
 
 	switch {
 	case tcp.Spec.ControlPlane.Deployment.Resources == nil:

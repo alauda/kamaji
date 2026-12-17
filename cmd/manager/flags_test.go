@@ -35,3 +35,30 @@ func TestCheckCertificateValidityPeriods(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckControlPlaneDeploymentFlags(t *testing.T) {
+	testCases := []struct {
+		name            string
+		gracePeriod     time.Duration
+		livenessPath    string
+		imagePullPolicy string
+		wantErr         bool
+	}{
+		{name: "defaults", gracePeriod: 30 * time.Second, livenessPath: "/livez", imagePullPolicy: "Always"},
+		{name: "ACP", gracePeriod: 135 * time.Second, livenessPath: "/livez?exclude=etcd", imagePullPolicy: "IfNotPresent"},
+		{name: "zero grace period", livenessPath: "/livez", imagePullPolicy: "Never"},
+		{name: "negative grace period", gracePeriod: -time.Second, livenessPath: "/livez", imagePullPolicy: "Always", wantErr: true},
+		{name: "fractional grace period", gracePeriod: 1500 * time.Millisecond, livenessPath: "/livez", imagePullPolicy: "Always", wantErr: true},
+		{name: "relative path", gracePeriod: 30 * time.Second, livenessPath: "livez", imagePullPolicy: "Always", wantErr: true},
+		{name: "unknown pull policy", gracePeriod: 30 * time.Second, livenessPath: "/livez", imagePullPolicy: "Sometimes", wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkControlPlaneDeploymentFlags(tc.gracePeriod, tc.livenessPath, tc.imagePullPolicy)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}

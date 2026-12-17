@@ -5,9 +5,12 @@ package manager
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
+	"k8s.io/utils/ptr"
 )
 
 // checkCertificateValidityPeriods validates the certificate and CA validity flags, where zero stands for the kubeadm default:
@@ -35,4 +38,26 @@ func checkCertificateValidityPeriods(certificate, ca, expirationDeadline time.Du
 	}
 
 	return nil
+}
+
+// checkControlPlaneDeploymentFlags validates the flags customizing the Tenant Control Plane Deployment.
+func checkControlPlaneDeploymentFlags(terminationGracePeriod time.Duration, apiServerLivenessProbePath, imagePullPolicy string) error {
+	if terminationGracePeriod < 0 || terminationGracePeriod%time.Second != 0 {
+		return fmt.Errorf("control plane termination grace period must be a non-negative number of whole seconds, got %s", terminationGracePeriod)
+	}
+
+	if !strings.HasPrefix(apiServerLivenessProbePath, "/") {
+		return fmt.Errorf("kube-apiserver liveness probe path must start with a slash, got %q", apiServerLivenessProbePath)
+	}
+
+	switch corev1.PullPolicy(imagePullPolicy) {
+	case corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever:
+		return nil
+	default:
+		return fmt.Errorf("control plane image pull policy must be one of Always, IfNotPresent, or Never, got %q", imagePullPolicy)
+	}
+}
+
+func gracePeriodSeconds(period time.Duration) *int64 {
+	return ptr.To(int64(period / time.Second))
 }

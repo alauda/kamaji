@@ -296,10 +296,13 @@ func getKubernetesAdditionalStorageResources(c client.Client, dbConnections map[
 func getKubernetesDeploymentResources(c client.Client, tcpReconcilerConfig TenantControlPlaneReconcilerConfig, dataStore kamajiv1alpha1.DataStore, dataStoreOverrides []builder.DataStoreOverrides) []resources.Resource {
 	return []resources.Resource{
 		&resources.KubernetesDeploymentResource{
-			Client:             c,
-			DataStore:          dataStore,
-			KineContainerImage: tcpReconcilerConfig.KineContainerImage,
-			DataStoreOverrides: dataStoreOverrides,
+			Client:                        c,
+			DataStore:                     dataStore,
+			KineContainerImage:            tcpReconcilerConfig.KineContainerImage,
+			DataStoreOverrides:            dataStoreOverrides,
+			TerminationGracePeriodSeconds: tcpReconcilerConfig.TerminationGracePeriodSeconds,
+			APIServerLivenessProbePath:    tcpReconcilerConfig.APIServerLivenessProbePath,
+			ImagePullPolicy:               tcpReconcilerConfig.ImagePullPolicy,
 		},
 	}
 }

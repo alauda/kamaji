@@ -17,7 +17,7 @@
 
 - **配置入口放在 Kamaji 启动参数，不加 TCP 字段**：四项取值在一个 global 内对所有 HCP 集群相同，不需要按集群区分。加 TCP 字段需要同步升级 CRD，provider 也要基于新的 Kamaji API 重新构建；否则 provider 用旧结构体更新 TCP 时会丢弃新字段。
 - **默认值等于上游行为**：不设置新参数时，生成的控制面 Deployment 与上游 `26.12.3-edge` 完全一致。
-- **便于 rebase**：每项改造单独提交，改动集中在控制面 Deployment 构建和 kubeadm 配置生成两处，便于跟进后续上游版本。可在上游接受的项（如探针路径、拉取策略）后续尝试回馈社区。
+- **便于 rebase**：证书有效期、控制面 Deployment 三项各一个提交，改动集中在 kubeadm 配置生成和控制面 Deployment 构建两处，便于跟进后续上游版本。可在上游接受的项（如探针路径、拉取策略）后续尝试回馈社区。
 
 ## 3. 改造内容
 
@@ -27,32 +27,38 @@
 
 | 参数 | 默认值 | ACP 取值 |
 |---|---|---|
-| `--certificate-validity-period` | `8760h`（kubeadm 默认） | `87600h` |
-| `--ca-certificate-validity-period` | `87600h`（kubeadm 默认） | `87600h` |
+| `--certificate-validity-period` | `0`，即 kubeadm 默认 1 年 | `87600h` |
+| `--ca-certificate-validity-period` | `0`，即 kubeadm 默认 10 年 | `87600h` |
+
+证书有效期必须大于 `--certificate-expiration-deadline`（否则每次调谐都会轮转），且不超过 CA 有效期，否则 Kamaji 启动失败。
 
 行为：
 
-- Kamaji 生成 kubeadm 配置时，把两个值写入 `ClusterConfiguration` 的 `certificateValidityPeriod`、`caCertificateValidityPeriod`。Kamaji 依赖的 kubeadm v1.37.3 已支持这两个字段。
+- Kamaji 生成每个 TCP 的 kubeadm 配置时，把非零值写入 `ClusterConfiguration` 的 `certificateValidityPeriod`、`caCertificateValidityPeriod`。Kamaji 依赖的 kubeadm v1.37.3 已支持这两个字段。
 - 覆盖范围：控制面 CA、front-proxy CA，以及 apiserver、apiserver-kubelet-client、front-proxy-client 证书；Kamaji 生成的 admin、controller-manager、scheduler 等 kubeconfig 客户端证书已经读取 `certificateValidityPeriod`，随之变为 10 年。
-- `KubeconfigGenerator` 签发的 kubeconfig 目前直接使用 1 年常量，改为使用 `--certificate-validity-period`。
+- `KubeconfigGenerator` 签发的 kubeconfig 原先直接使用 1 年常量，改为读取所属 TCP kubeadm 配置中的有效期。
 - 不变的部分：`DataStore` etcd 客户端证书和 Konnectivity 证书已由 Kamaji 固定为 10 年；worker kubelet 证书由 kube-controller-manager 的 `--cluster-signing-duration` 控制，通过 `extraArgs` 配置，不属于本改造。
 
-存量证书：参数只影响此后签发或轮转的证书。升级前签发的 1 年证书，在到达 `--certificate-expiration-deadline` 时由证书轮转逻辑重新签发，新证书为 10 年。
+存量集群：设置参数后，每个 TCP 的 kubeadm 配置发生变化，Kamaji 随即执行以下动作，均不触发控制面滚动：
+
+- 用原 CA 重新签发一次控制面 kubeconfig（admin、controller-manager、scheduler 等），新证书为 10 年，旧 kubeconfig 在原有效期内仍可用。
+- 重新执行一次上传 kubeadm 配置等 kubeadm 阶段，属幂等操作。
+- CA 和 apiserver 等证书不立即重签，到达 `--certificate-expiration-deadline` 时由证书轮转逻辑重新签发，新证书为 10 年。
 
 ### 3.2 控制面 Pod 优雅退出时间
 
-新增启动参数 `--control-plane-termination-grace-period`，默认不设置（Pod 使用 Kubernetes 默认 30 秒），ACP 取值 `135s`。
+新增启动参数 `--control-plane-termination-grace-period`，默认 `30s`（与 Kubernetes 默认值一致），ACP 取值 `135s`。取值必须是非负整秒。
 
 行为：
 
-- 设置后，Kamaji 在控制面 Deployment 的 Pod 模板上写入 `terminationGracePeriodSeconds`；未设置时不写该字段。
+- Kamaji 始终在控制面 Deployment 的 Pod 模板上写入 `terminationGracePeriodSeconds`，去掉参数后恢复为 30 秒。
 - 该时间覆盖控制面 Pod 内的全部容器。kube-apiserver 的 K3 参数（`--shutdown-delay-duration=70s` 等）仍通过 `extraArgs` 配置，在本项上线后启用。
 
 影响：部署文档要求滚动参数 `maxSurge: 0`、`maxUnavailable: 1`，每个旧副本最长占用 135 秒才退出，3 副本滚动的最长时间相应增加。
 
 ### 3.3 kube-apiserver liveness 探针路径
 
-新增启动参数 `--apiserver-liveness-probe-path`，默认 `/livez`，ACP 取值 `/livez?exclude=etcd`。
+新增启动参数 `--apiserver-liveness-probe-path`，默认 `/livez`，ACP 取值 `/livez?exclude=etcd`。取值必须以 `/` 开头。
 
 行为：
 
@@ -76,7 +82,7 @@
 ## 4. 升级影响
 
 - 插件升级到本版本并设置上述参数后，Kamaji 会为每个存量 TCP 重新生成控制面 Deployment，§3.2 至 §3.4 会改变 Pod 模板，所有 HCP 控制面滚动一次。需在维护窗口内升级插件。
-- §3.1 不改变 Pod 模板，不触发滚动；存量证书按 §3.1 所述在轮转时更新。
+- §3.1 不改变 Pod 模板，不触发滚动；存量 kubeconfig 和证书按 §3.1 所述更新。
 - 回退到上游镜像或去掉参数后，行为恢复为上游默认，同样触发一次控制面滚动；已签发的 10 年证书继续有效。
 
 ## 5. 验证
