@@ -103,9 +103,12 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
 
 - 控制面独立命名空间、CoreDNS 交接、K6 探针下发缺陷：Kamaji provider（部署文档第 3.1 节）。Kamaji 本身已在 TCP 所在命名空间创建控制面对象，无需修改。
 - K1、K2、K9、K10、K14、M1、M2、M5 等启动参数：通过 `KamajiControlPlane` 的 `extraArgs` 配置，无需改代码。
-- chart 设置本文新增的启动参数、镜像和 CRD 更新：插件 chart（`ait/chart-cluster-api-control-plane-provider-kamaji`）。
+- chart 设置本文新增的启动参数、镜像和 CRD 更新：插件仓库 `code.alauda.io/acp/cluster-api-provider-hcp`。
 
-## 7. 待确认
+## 7. 发布
 
-- 代码迁移到 `code.alauda.io` 后的仓库位置，以及插件镜像 tag 规则（如 `26.12.3-edge-alauda.<n>`）。
+代码保留在 GitHub `alauda/kamaji`，改造经 PR 合入 `dev/26.12.3-edge`。发布时在该分支上打附注 tag `<上游 tag>-alauda.<n>`（如 `26.12.3-edge-alauda.1`），与 `alauda/cluster-api` 等 fork 的 tag 风格一致；上游 tag 不带 `v`，这里也不带。插件流水线按流水线参数 `kamajiTag` 解析该 tag 对应的提交并构建镜像，镜像 tag 为 `<Kamaji tag>-<插件版本>`，OCI revision 标签记录提交 SHA。
+
+## 8. 待确认
+
 - K4 取值 135 秒是否与 MetalLB 摘除时间匹配，K3 的 delay 最终取值（部署文档第 12.2 节）。
