@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,6 +66,12 @@ func withShutdownDrain(parent context.Context, drain time.Duration) context.Cont
 	return ctx
 }
 
+func setLeaderElectionTimings(opts *ctrl.Options, leaseDuration, renewDeadline, retryPeriod time.Duration) {
+	opts.LeaseDuration = ptr.To(leaseDuration)
+	opts.RenewDeadline = ptr.To(renewDeadline)
+	opts.RetryPeriod = ptr.To(retryPeriod)
+}
+
 //nolint:maintidx
 func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 	// CLI flags
@@ -74,6 +81,9 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 		healthProbeBindAddress        string
 		pprofBindAddress              string
 		leaderElect                   bool
+		leaderElectionLeaseDuration   time.Duration
+		leaderElectionRenewDeadline   time.Duration
+		leaderElectionRetryPeriod     time.Duration
 		tmpDirectory                  string
 		kineImage                     string
 		controllerReconcileTimeout    time.Duration
@@ -174,6 +184,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 					return cache.New(config, opts)
 				},
 			}
+			setLeaderElectionTimings(&ctrlOpts, leaderElectionLeaseDuration, leaderElectionRenewDeadline, leaderElectionRetryPeriod)
 
 			mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrlOpts)
 			if err != nil {
@@ -415,6 +426,9 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 	cmd.Flags().StringVar(&healthProbeBindAddress, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	cmd.Flags().StringVar(&pprofBindAddress, "pprof-bind-address", "", "The address the pprof profiler binds to.")
 	cmd.Flags().BoolVar(&leaderElect, "leader-elect", true, "Enable leader election for controller manager. Enabling this will ensure there is only one active controller manager.")
+	cmd.Flags().DurationVar(&leaderElectionLeaseDuration, "leader-elect-lease-duration", 60*time.Second, "The duration that non-leader candidates will wait to force acquire leadership.")
+	cmd.Flags().DurationVar(&leaderElectionRenewDeadline, "leader-elect-renew-deadline", 40*time.Second, "The duration that the acting leader will retry refreshing leadership before giving up.")
+	cmd.Flags().DurationVar(&leaderElectionRetryPeriod, "leader-elect-retry-period", 15*time.Second, "The duration the LeaderElector clients should wait between tries of actions.")
 	cmd.Flags().StringVar(&tmpDirectory, "tmp-directory", "/tmp/kamaji", "Directory which will be used to work with temporary files.")
 	cmd.Flags().StringVar(&kineImage, "kine-image", "rancher/kine:v0.11.10-amd64", "Container image along with tag to use for the Kine sidecar container (used only if etcd-storage-type is set to one of kine strategies).")
 	cmd.Flags().StringVar(&datastore, "datastore", "", "Optional, the default DataStore that should be used by Kamaji to setup the required storage of Tenant Control Planes with undeclared DataStore.")
