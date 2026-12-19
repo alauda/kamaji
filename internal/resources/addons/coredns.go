@@ -327,14 +327,18 @@ func (c *CoreDNS) mutateDeployment(ctx context.Context, tenantClient client.Clie
 		spec.Template.Spec.Affinity = &corev1.Affinity{}
 	}
 	spec.Template.Spec.Affinity.PodAntiAffinity = &corev1.PodAntiAffinity{
-		RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{
-			TopologyKey: corev1.LabelHostname,
-			LabelSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"k8s-app": "kube-dns"},
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
+			Weight: 100,
+			PodAffinityTerm: corev1.PodAffinityTerm{
+				TopologyKey: corev1.LabelHostname,
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"k8s-app": "kube-dns"},
+				},
 			},
 		}},
 	}
-	// On two workers a surge replica cannot schedule until an old Pod exits.
+	// Replace an old Pod before creating its replacement so two workers do not need a third host;
+	// soft anti-affinity still allows co-location when only one node is available.
 	spec.Strategy = appsv1.DeploymentStrategy{
 		Type: appsv1.RollingUpdateDeploymentStrategyType,
 		RollingUpdate: &appsv1.RollingUpdateDeployment{

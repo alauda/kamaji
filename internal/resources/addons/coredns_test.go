@@ -39,10 +39,11 @@ func TestCoreDNSDeploymentPlacement(t *testing.T) {
 		t.Fatalf("missing pod anti-affinity or lost node affinity: %+v", affinity)
 	}
 	anti := affinity.PodAntiAffinity
+	preferred := anti.PreferredDuringSchedulingIgnoredDuringExecution
 	required := anti.RequiredDuringSchedulingIgnoredDuringExecution
-	if len(anti.PreferredDuringSchedulingIgnoredDuringExecution) != 0 || len(required) != 1 ||
-		required[0].TopologyKey != corev1.LabelHostname || required[0].LabelSelector == nil ||
-		required[0].LabelSelector.MatchLabels["k8s-app"] != "kube-dns" {
+	if len(required) != 0 || len(preferred) != 1 || preferred[0].Weight != 100 ||
+		preferred[0].PodAffinityTerm.TopologyKey != corev1.LabelHostname || preferred[0].PodAffinityTerm.LabelSelector == nil ||
+		preferred[0].PodAffinityTerm.LabelSelector.MatchLabels["k8s-app"] != "kube-dns" {
 		t.Errorf("unexpected CoreDNS anti-affinity: %+v", anti)
 	}
 	rolling := got.Spec.Strategy.RollingUpdate
