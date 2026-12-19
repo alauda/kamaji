@@ -73,9 +73,9 @@ type TenantControlPlaneReconcilerConfig struct {
 	// CertificateValidityPeriod and CACertificateValidityPeriod override the kubeadm defaults when greater than zero.
 	CertificateValidityPeriod   time.Duration
 	CACertificateValidityPeriod time.Duration
-	// TerminationGracePeriodSeconds, APIServerLivenessProbePath, and ImagePullPolicy customize the control plane Deployment,
-	// their zero values keep the upstream behavior.
+	// Control plane Deployment customization.
 	TerminationGracePeriodSeconds *int64
+	PriorityClassName             string
 	APIServerLivenessProbePath    string
 	ImagePullPolicy               corev1.PullPolicy
 }

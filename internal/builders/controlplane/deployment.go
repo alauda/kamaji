@@ -144,6 +144,8 @@ type Deployment struct {
 	// TerminationGracePeriodSeconds of the control plane Pod: nil leaves the current value,
 	// which is the Kubernetes default on creation, as upstream never sets it.
 	TerminationGracePeriodSeconds *int64
+	// PriorityClassName of the control plane Pod, empty for the cluster default.
+	PriorityClassName string
 	// APIServerLivenessProbePath is the kube-apiserver liveness probe path, defaulting to /livez.
 	APIServerLivenessProbePath string
 	// ImagePullPolicy of the kube-apiserver, kine, and konnectivity-server containers, defaulting to Always.
@@ -207,6 +209,7 @@ func (d Deployment) Build(ctx context.Context, deployment *appsv1.Deployment, te
 	d.setVolumes(&deployment.Spec.Template.Spec, tenantControlPlane)
 	d.setServiceAccount(&deployment.Spec.Template.Spec, tenantControlPlane)
 	d.setTerminationGracePeriod(&deployment.Spec.Template.Spec)
+	deployment.Spec.Template.Spec.PriorityClassName = d.PriorityClassName
 	Konnectivity{ImagePullPolicy: d.ImagePullPolicy}.Build(deployment, tenantControlPlane)
 	d.Client.Scheme().Default(deployment)
 }
@@ -724,7 +727,7 @@ func (d Deployment) buildKubeAPIServer(podSpec *corev1.PodSpec, tenantControlPla
 	podSpec.Containers[index].Command = []string{"kube-apiserver"}
 	podSpec.Containers[index].LivenessProbe = defaultProbe(d.apiServerLivenessProbePath(), tenantControlPlane.Spec.NetworkProfile.Port)
 	podSpec.Containers[index].ReadinessProbe = defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
-	podSpec.Containers[index].StartupProbe = defaultProbe("/livez", tenantControlPlane.Spec.NetworkProfile.Port)
+	podSpec.Containers[index].StartupProbe = defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
 
 	if probes := tenantControlPlane.Spec.ControlPlane.Deployment.Probes; probes != nil {
 		applyProbeSetOverrides(&podSpec.Containers[index], probes, probes.APIServer)

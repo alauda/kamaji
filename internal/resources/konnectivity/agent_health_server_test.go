@@ -4,10 +4,12 @@
 package konnectivity
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
@@ -74,14 +76,64 @@ func TestAgentHealthServer(t *testing.T) {
 				t.Errorf("--health-server-host = %q (set: %t), want %q", host, set, tt.wantHost)
 			}
 
-			probe := container.LivenessProbe.HTTPGet
-			if probe.Host != tt.wantProbe {
-				t.Errorf("liveness probe host = %q, want %q", probe.Host, tt.wantProbe)
+			if !slices.Contains(container.Args, "-v=3") {
+				t.Errorf("missing default log level: %v", container.Args)
 			}
 
-			if probe.Port != tt.wantPort {
-				t.Errorf("liveness probe port = %s, want %s", probe.Port.String(), tt.wantPort.String())
+			if slices.Contains(container.Args, "--admin-bind-address=127.0.0.1") != tt.hostNetwork {
+				t.Errorf("unexpected admin bind address: %v", container.Args)
+			}
+
+			for _, p := range []struct {
+				name             string
+				probe            *corev1.Probe
+				path             string
+				period, failures int32
+			}{
+				{"startup", container.StartupProbe, "/healthz", 5, 60},
+				{"readiness", container.ReadinessProbe, "/readyz", 30, 1},
+				{"liveness", container.LivenessProbe, "/healthz", 30, 6},
+			} {
+				probe := p.probe
+				if probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Host != tt.wantProbe ||
+					probe.HTTPGet.Port != tt.wantPort || probe.HTTPGet.Path != p.path ||
+					probe.TimeoutSeconds != 5 || probe.PeriodSeconds != p.period || probe.FailureThreshold != p.failures {
+					t.Errorf("unexpected %s probe: %+v", p.name, probe)
+				}
 			}
 		})
+	}
+}
+
+func TestAgentDaemonSetRollout(t *testing.T) {
+	tcp := agentTCP(nil)
+	agent := &tcp.Spec.Addons.Konnectivity.KonnectivityAgentSpec
+	agent.HostNetwork = true
+	agent.ExtraArgs = kamajiv1alpha1.ExtraArgs{"-v=5"}
+	ds := &appsv1.DaemonSet{}
+	mutate := (&Agent{resource: ds}).mutate(t.Context(), tcp)
+	if err := mutate(); err != nil {
+		t.Fatal(err)
+	}
+	spec := &ds.Spec.Template.Spec
+	if !spec.HostNetwork || spec.DNSPolicy != corev1.DNSDefault || spec.PriorityClassName != "system-node-critical" {
+		t.Errorf("hostNetwork=%t, DNS=%s, priority=%s", spec.HostNetwork, spec.DNSPolicy, spec.PriorityClassName)
+	}
+	if !slices.Contains(spec.Containers[0].Args, "-v=5") {
+		t.Errorf("lost log level override: %v", spec.Containers[0].Args)
+	}
+	rolling := ds.Spec.UpdateStrategy.RollingUpdate
+	if ds.Spec.UpdateStrategy.Type != appsv1.RollingUpdateDaemonSetStrategyType || rolling == nil ||
+		rolling.MaxUnavailable == nil || *rolling.MaxUnavailable != intstr.FromString("10%") ||
+		rolling.MaxSurge == nil || *rolling.MaxSurge != intstr.FromInt32(0) {
+		t.Errorf("unexpected update strategy: %+v", ds.Spec.UpdateStrategy)
+	}
+
+	agent.HostNetwork = false
+	if err := mutate(); err != nil {
+		t.Fatal(err)
+	}
+	if spec.HostNetwork || spec.DNSPolicy != corev1.DNSClusterFirst || spec.Containers[0].ReadinessProbe.HTTPGet.Host != "" {
+		t.Error("switching off hostNetwork must restore pod network DNS and probes")
 	}
 }

@@ -52887,13 +52887,8 @@ Must be 0 if Mode is DaemonSet.<br/>
         <td>
           Resources define the amount of CPU and memory to allocate to the Konnectivity agent.
 
-When unset the agent container declares no requests or limits, which places
-its Pod in the BestEffort QoS class. Since the agent tolerates all taints and
-commonly runs alongside the cluster's heaviest workloads, BestEffort makes it
-the first candidate for CPU starvation and eviction on a busy node, degrading
-the very tunnel that `kubectl exec`, `kubectl logs` and `kubectl port-forward`
-depend on. Setting requests here promotes the agent to Burstable so it is
-scheduled with a guaranteed share of CPU.<br/>
+When unset, Kamaji requests 40m CPU and 50Mi memory without limits.
+Explicit resources replace these defaults.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -52925,13 +52920,8 @@ WARNING: for last cut-off releases, the container image could be not available.<
 
 Resources define the amount of CPU and memory to allocate to the Konnectivity agent.
 
-When unset the agent container declares no requests or limits, which places
-its Pod in the BestEffort QoS class. Since the agent tolerates all taints and
-commonly runs alongside the cluster's heaviest workloads, BestEffort makes it
-the first candidate for CPU starvation and eviction on a busy node, degrading
-the very tunnel that `kubectl exec`, `kubectl logs` and `kubectl port-forward`
-depend on. Setting requests here promotes the agent to Burstable so it is
-scheduled with a guaranteed share of CPU.
+When unset, Kamaji requests 40m CPU and 50Mi memory without limits.
+Explicit resources replace these defaults.
 
 <table>
     <thead>

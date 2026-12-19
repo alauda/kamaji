@@ -301,6 +301,7 @@ func getKubernetesDeploymentResources(c client.Client, tcpReconcilerConfig Tenan
 			KineContainerImage:            tcpReconcilerConfig.KineContainerImage,
 			DataStoreOverrides:            dataStoreOverrides,
 			TerminationGracePeriodSeconds: tcpReconcilerConfig.TerminationGracePeriodSeconds,
+			PriorityClassName:             tcpReconcilerConfig.PriorityClassName,
 			APIServerLivenessProbePath:    tcpReconcilerConfig.APIServerLivenessProbePath,
 			ImagePullPolicy:               tcpReconcilerConfig.ImagePullPolicy,
 		},
