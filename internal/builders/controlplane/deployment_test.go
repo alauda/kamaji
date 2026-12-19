@@ -469,6 +469,25 @@ var _ = Describe("Controlplane Deployment", func() {
 			Expect(c.StartupProbe.HTTPGet.Path).To(Equal("/readyz"))
 			Expect(c.ReadinessProbe.HTTPGet.Port.IntValue()).To(Equal(6443))
 		})
+
+		It("uses OCP-compatible kube-apiserver startup probe defaults", func() {
+			podSpec := &corev1.PodSpec{}
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.NetworkProfile.Port = 6443
+			d.buildKubeAPIServer(podSpec, tcp, "")
+
+			startup := containerByName(podSpec, "kube-apiserver").StartupProbe
+			Expect(startup.HTTPGet.Path).To(Equal("/readyz"))
+			Expect(startup.InitialDelaySeconds).To(Equal(int32(0)))
+			Expect(startup.TimeoutSeconds).To(Equal(int32(10)))
+			Expect(startup.PeriodSeconds).To(Equal(int32(10)))
+			Expect(startup.SuccessThreshold).To(Equal(int32(1)))
+			Expect(startup.FailureThreshold).To(Equal(int32(36)))
+
+			schedulerSpec := &corev1.PodSpec{}
+			d.buildScheduler(schedulerSpec, tcp)
+			Expect(containerByName(schedulerSpec, "kube-scheduler").StartupProbe.FailureThreshold).To(Equal(int32(3)))
+		})
 	})
 
 	Describe("ServiceAccount", func() {

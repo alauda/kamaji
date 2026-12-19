@@ -727,7 +727,11 @@ func (d Deployment) buildKubeAPIServer(podSpec *corev1.PodSpec, tenantControlPla
 	podSpec.Containers[index].Command = []string{"kube-apiserver"}
 	podSpec.Containers[index].LivenessProbe = defaultProbe(d.apiServerLivenessProbePath(), tenantControlPlane.Spec.NetworkProfile.Port)
 	podSpec.Containers[index].ReadinessProbe = defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
-	podSpec.Containers[index].StartupProbe = defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
+	startupProbe := defaultProbe("/readyz", tenantControlPlane.Spec.NetworkProfile.Port)
+	// Match OCP CPO's kube-apiserver startup budget: 36 * 10s = 360s.
+	startupProbe.TimeoutSeconds = 10
+	startupProbe.FailureThreshold = 36
+	podSpec.Containers[index].StartupProbe = startupProbe
 
 	if probes := tenantControlPlane.Spec.ControlPlane.Deployment.Probes; probes != nil {
 		applyProbeSetOverrides(&podSpec.Containers[index], probes, probes.APIServer)
