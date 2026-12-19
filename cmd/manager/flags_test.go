@@ -6,7 +6,23 @@ package manager
 import (
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
 )
+
+func TestControlPlanePriorityClassFlag(t *testing.T) {
+	const name = "control-plane-priority-class-name"
+	flags := NewCmd(runtime.NewScheme()).Flags()
+	if value, err := flags.GetString(name); err != nil || value != "" {
+		t.Fatalf("default priority class = %q, error = %v", value, err)
+	}
+	if err := flags.Parse([]string{"--" + name + "=hcp-api-critical"}); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := flags.GetString(name); err != nil || value != "hcp-api-critical" {
+		t.Fatalf("configured priority class = %q, error = %v", value, err)
+	}
+}
 
 func TestCheckCertificateValidityPeriods(t *testing.T) {
 	const day = 24 * time.Hour

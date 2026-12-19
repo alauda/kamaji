@@ -60,14 +60,16 @@ var _ = Describe("Controlplane Deployment customization", func() {
 		return corev1.Container{}
 	}
 
-	It("keeps the upstream behavior with the zero values", func() {
+	It("uses safe defaults with the zero values", func() {
 		spec := build(&appsv1.Deployment{})
 
 		Expect(spec.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(corev1.DefaultTerminationGracePeriodSeconds)))
+		Expect(spec.PriorityClassName).To(BeEmpty())
+		Expect(containerByName(spec, konnectivityServerName).Lifecycle).To(BeNil())
 
 		apiServer := containerByName(spec, apiServerContainerName)
 		Expect(apiServer.LivenessProbe.HTTPGet.Path).To(Equal("/livez"))
-		Expect(apiServer.StartupProbe.HTTPGet.Path).To(Equal("/livez"))
+		Expect(apiServer.StartupProbe.HTTPGet.Path).To(Equal("/readyz"))
 		Expect(apiServer.ReadinessProbe.HTTPGet.Path).To(Equal("/readyz"))
 
 		for _, name := range []string{apiServerContainerName, kineContainerName, konnectivityServerName} {
@@ -77,22 +79,73 @@ var _ = Describe("Controlplane Deployment customization", func() {
 
 	It("applies the configured values", func() {
 		d.TerminationGracePeriodSeconds = pointer.To(int64(135))
+		d.PriorityClassName = "hcp-api-critical"
 		d.APIServerLivenessProbePath = "/livez?exclude=etcd"
 		d.ImagePullPolicy = corev1.PullIfNotPresent
 
 		spec := build(&appsv1.Deployment{})
 
 		Expect(spec.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(135)))
+		Expect(spec.PriorityClassName).To(Equal("hcp-api-critical"))
 
 		apiServer := containerByName(spec, apiServerContainerName)
 		Expect(apiServer.LivenessProbe.HTTPGet.Path).To(Equal("/livez?exclude=etcd"))
 		// The startup and readiness probes still require the DataStore.
-		Expect(apiServer.StartupProbe.HTTPGet.Path).To(Equal("/livez"))
+		Expect(apiServer.StartupProbe.HTTPGet.Path).To(Equal("/readyz"))
 		Expect(apiServer.ReadinessProbe.HTTPGet.Path).To(Equal("/readyz"))
 
 		for _, name := range []string{apiServerContainerName, kineContainerName, konnectivityServerName} {
 			Expect(containerByName(spec, name).ImagePullPolicy).To(Equal(corev1.PullIfNotPresent), name)
 		}
+	})
+
+	It("keeps the konnectivity server alive while the API server drains only when grace permits", func() {
+		deployment := &appsv1.Deployment{}
+		d.TerminationGracePeriodSeconds = pointer.To(int64(135))
+		server := containerByName(build(deployment), konnectivityServerName)
+		Expect(server.Lifecycle).To(Equal(&corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: 70}},
+		}))
+
+		d.TerminationGracePeriodSeconds = pointer.To(int64(70))
+		Expect(containerByName(build(deployment), konnectivityServerName).Lifecycle).To(BeNil())
+	})
+
+	It("checks konnectivity health for readiness and liveness", func() {
+		server := containerByName(build(&appsv1.Deployment{}), konnectivityServerName)
+		for _, p := range []*corev1.Probe{server.ReadinessProbe, server.LivenessProbe} {
+			Expect(p).NotTo(BeNil())
+			Expect(p.HTTPGet.Path).To(Equal("/healthz"))
+			Expect(p.HTTPGet.Port.IntVal).To(BeEquivalentTo(8134))
+			Expect(p.FailureThreshold).To(BeEquivalentTo(3))
+		}
+		Expect(server.ReadinessProbe.PeriodSeconds).To(BeEquivalentTo(10))
+		Expect(server.ReadinessProbe.TimeoutSeconds).To(BeEquivalentTo(5))
+		Expect(server.LivenessProbe.InitialDelaySeconds).To(BeEquivalentTo(120))
+		Expect(server.LivenessProbe.PeriodSeconds).To(BeEquivalentTo(60))
+		Expect(server.LivenessProbe.TimeoutSeconds).To(BeEquivalentTo(30))
+	})
+
+	It("applies global startup settings before optional per-component overrides", func() {
+		probes := &kamajiv1alpha1.ControlPlaneProbes{
+			Startup: &kamajiv1alpha1.ProbeSpec{TimeoutSeconds: pointer.To(int32(10)), FailureThreshold: pointer.To(int32(12))},
+		}
+		tcp.Spec.ControlPlane.Deployment.Probes = probes
+		deployment := &appsv1.Deployment{}
+		spec := build(deployment)
+		for _, name := range []string{apiServerContainerName, controlPlaneContainerName, schedulerContainerName} {
+			Expect(containerByName(spec, name).StartupProbe.FailureThreshold).To(BeEquivalentTo(12), name)
+		}
+
+		probes.APIServer = &kamajiv1alpha1.ProbeSet{Startup: &kamajiv1alpha1.ProbeSpec{FailureThreshold: pointer.To(int32(36))}}
+		probes.Scheduler = &kamajiv1alpha1.ProbeSet{Liveness: &kamajiv1alpha1.ProbeSpec{PeriodSeconds: pointer.To(int32(60))}}
+		spec = build(deployment)
+		startup := containerByName(spec, apiServerContainerName).StartupProbe
+		Expect(startup.HTTPGet.Path).To(Equal("/readyz"))
+		Expect(startup.TimeoutSeconds).To(BeEquivalentTo(10))
+		Expect(startup.FailureThreshold).To(BeEquivalentTo(36))
+		Expect(containerByName(spec, controlPlaneContainerName).StartupProbe.FailureThreshold).To(BeEquivalentTo(12))
+		Expect(containerByName(spec, schedulerContainerName).StartupProbe.FailureThreshold).To(BeEquivalentTo(12))
 	})
 
 	It("keeps the probe overrides along with the liveness probe path", func() {

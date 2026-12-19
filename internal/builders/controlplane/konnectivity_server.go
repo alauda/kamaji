@@ -25,6 +25,7 @@ const (
 	egressSelectorConfigurationFlag             = "--egress-selector-config-file"
 	konnectivityServerName                      = "konnectivity-server"
 	konnectivityServerPath                      = "/run/konnectivity"
+	konnectivityDrainSeconds                    = 70
 
 	egressSelectorConfigurationVolume  = "egress-selector-configuration"
 	konnectivityUDSVolume              = "konnectivity-uds"
@@ -77,12 +78,18 @@ func (k Konnectivity) buildKonnectivityContainer(tcpVersion string, addon *kamaj
 	args["--server-count"] = fmt.Sprintf("%d", replicas)
 
 	podSpec.Containers[index].Args = utilities.ArgsFromMapToSlice(args)
-	podSpec.Containers[index].LivenessProbe = &corev1.Probe{
-		InitialDelaySeconds: 30,
-		TimeoutSeconds:      60,
-		PeriodSeconds:       10,
-		SuccessThreshold:    1,
-		FailureThreshold:    3,
+	// Keep the UDS available while kube-apiserver drains, leaving time for SIGTERM.
+	podSpec.Containers[index].Lifecycle = nil
+	if grace := podSpec.TerminationGracePeriodSeconds; grace != nil && *grace > konnectivityDrainSeconds {
+		podSpec.Containers[index].Lifecycle = &corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: konnectivityDrainSeconds}},
+		}
+	}
+	podSpec.Containers[index].ReadinessProbe = &corev1.Probe{
+		TimeoutSeconds:   5,
+		PeriodSeconds:    10,
+		SuccessThreshold: 1,
+		FailureThreshold: 3,
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path:   "/healthz",
@@ -91,6 +98,11 @@ func (k Konnectivity) buildKonnectivityContainer(tcpVersion string, addon *kamaj
 			},
 		},
 	}
+	liveness := podSpec.Containers[index].ReadinessProbe.DeepCopy()
+	liveness.InitialDelaySeconds = 120
+	liveness.TimeoutSeconds = 30
+	liveness.PeriodSeconds = 60
+	podSpec.Containers[index].LivenessProbe = liveness
 	podSpec.Containers[index].Ports = []corev1.ContainerPort{
 		{
 			Name:          "agentport",

@@ -457,7 +457,7 @@ var _ = Describe("Controlplane Deployment", func() {
 			Expect(c.ReadinessProbe.PeriodSeconds).To(Equal(int32(20)))
 		})
 
-		It("leaves the kube-apiserver probes unchanged (regression guard)", func() {
+		It("checks kube-apiserver readiness during startup and liveness afterwards", func() {
 			podSpec := &corev1.PodSpec{}
 			tcp := kamajiv1alpha1.TenantControlPlane{}
 			tcp.Spec.NetworkProfile.Port = 6443
@@ -466,8 +466,27 @@ var _ = Describe("Controlplane Deployment", func() {
 			c := containerByName(podSpec, "kube-apiserver")
 			Expect(c.LivenessProbe.HTTPGet.Path).To(Equal("/livez"))
 			Expect(c.ReadinessProbe.HTTPGet.Path).To(Equal("/readyz"))
-			Expect(c.StartupProbe.HTTPGet.Path).To(Equal("/livez"))
+			Expect(c.StartupProbe.HTTPGet.Path).To(Equal("/readyz"))
 			Expect(c.ReadinessProbe.HTTPGet.Port.IntValue()).To(Equal(6443))
+		})
+
+		It("uses OCP-compatible kube-apiserver startup probe defaults", func() {
+			podSpec := &corev1.PodSpec{}
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.NetworkProfile.Port = 6443
+			d.buildKubeAPIServer(podSpec, tcp, "")
+
+			startup := containerByName(podSpec, "kube-apiserver").StartupProbe
+			Expect(startup.HTTPGet.Path).To(Equal("/readyz"))
+			Expect(startup.InitialDelaySeconds).To(Equal(int32(0)))
+			Expect(startup.TimeoutSeconds).To(Equal(int32(10)))
+			Expect(startup.PeriodSeconds).To(Equal(int32(10)))
+			Expect(startup.SuccessThreshold).To(Equal(int32(1)))
+			Expect(startup.FailureThreshold).To(Equal(int32(36)))
+
+			schedulerSpec := &corev1.PodSpec{}
+			d.buildScheduler(schedulerSpec, tcp)
+			Expect(containerByName(schedulerSpec, "kube-scheduler").StartupProbe.FailureThreshold).To(Equal(int32(3)))
 		})
 	})
 

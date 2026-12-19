@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	pointer "k8s.io/utils/ptr"
@@ -212,6 +213,13 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		switch obj := r.resource.(type) {
 		case *appsv1.DaemonSet:
 			obj.Spec.Selector = specSelector
+			obj.Spec.UpdateStrategy = appsv1.DaemonSetUpdateStrategy{
+				Type: appsv1.RollingUpdateDaemonSetStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateDaemonSet{
+					MaxUnavailable: pointer.To(intstr.FromString("10%")),
+					MaxSurge:       pointer.To(intstr.FromInt32(0)),
+				},
+			}
 			podTemplateSpec = &obj.Spec.Template
 		case *appsv1.Deployment:
 			obj.Spec.Selector = specSelector
@@ -219,9 +227,13 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		}
 
 		podTemplateSpec.SetLabels(utilities.MergeMaps(podTemplateSpec.GetLabels(), specSelector.MatchLabels))
-		podTemplateSpec.Spec.PriorityClassName = "system-cluster-critical"
+		podTemplateSpec.Spec.PriorityClassName = "system-node-critical"
 		podTemplateSpec.Spec.Tolerations = tenantControlPlane.Spec.Addons.Konnectivity.KonnectivityAgentSpec.Tolerations
 		podTemplateSpec.Spec.HostNetwork = tenantControlPlane.Spec.Addons.Konnectivity.KonnectivityAgentSpec.HostNetwork
+		podTemplateSpec.Spec.DNSPolicy = corev1.DNSClusterFirst
+		if podTemplateSpec.Spec.HostNetwork {
+			podTemplateSpec.Spec.DNSPolicy = corev1.DNSDefault
+		}
 		podTemplateSpec.Spec.NodeSelector = map[string]string{
 			"kubernetes.io/os": "linux",
 		}
@@ -255,7 +267,7 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		podTemplateSpec.Spec.Containers[0].Command = []string{"/proxy-agent"}
 
 		args := make(map[string]string)
-		args["-v"] = "8"
+		args["-v"] = "3"
 		args["--logtostderr"] = "true"
 		args["--ca-cert"] = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 		args["--proxy-server-host"] = address
@@ -263,10 +275,11 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		args["--admin-server-port"] = "8133"
 		args["--health-server-port"] = strconv.Itoa(agentHealthServerPort)
 		args["--keepalive-time"] = agentKeepaliveTime
-		if tenantControlPlane.Spec.Addons.Konnectivity.KonnectivityAgentSpec.HostNetwork {
+		if podTemplateSpec.Spec.HostNetwork {
 			// Without a host the health server, which also serves /metrics without
 			// authentication, listens on every interface of the node.
 			args["--health-server-host"] = "127.0.0.1"
+			args["--admin-bind-address"] = "127.0.0.1"
 		}
 		args["--service-account-token-path"] = "/var/run/secrets/tokens/konnectivity-agent-token"
 
@@ -283,30 +296,19 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 				Name:      agentTokenName,
 			},
 		}
-		podTemplateSpec.Spec.Containers[0].LivenessProbe = &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path:   "/healthz",
-					Host:   agentProbeHost(args["--health-server-host"]),
-					Port:   agentProbePort(args["--health-server-port"]),
-					Scheme: corev1.URISchemeHTTP,
-				},
-			},
-			InitialDelaySeconds: 15,
-			TimeoutSeconds:      15,
-			PeriodSeconds:       10,
-			SuccessThreshold:    1,
-			FailureThreshold:    3,
-		}
-
-		podTemplateSpec.Spec.Containers[0].Resources = corev1.ResourceRequirements{
-			Limits:   nil,
-			Requests: nil,
-		}
-
+		container := &podTemplateSpec.Spec.Containers[0]
+		container.StartupProbe = agentProbe(args, "/healthz", 5, 60)
+		container.ReadinessProbe = agentProbe(args, "/readyz", 30, 1)
+		container.LivenessProbe = agentProbe(args, "/healthz", 30, 6)
 		if resources := tenantControlPlane.Spec.Addons.Konnectivity.KonnectivityAgentSpec.Resources; resources != nil {
-			podTemplateSpec.Spec.Containers[0].Resources.Limits = resources.Limits
-			podTemplateSpec.Spec.Containers[0].Resources.Requests = resources.Requests
+			container.Resources = *resources.DeepCopy()
+		} else {
+			container.Resources = corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("40m"),
+					corev1.ResourceMemory: resource.MustParse("50Mi"),
+				},
+			}
 		}
 
 		switch tenantControlPlane.Spec.Addons.Konnectivity.KonnectivityAgentSpec.Mode {
@@ -322,6 +324,23 @@ func (r *Agent) mutate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		}
 
 		return nil
+	}
+}
+
+func agentProbe(args map[string]string, path string, period, failures int32) *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path:   path,
+				Host:   agentProbeHost(args["--health-server-host"]),
+				Port:   agentProbePort(args["--health-server-port"]),
+				Scheme: corev1.URISchemeHTTP,
+			},
+		},
+		TimeoutSeconds:   5,
+		PeriodSeconds:    period,
+		SuccessThreshold: 1,
+		FailureThreshold: failures,
 	}
 }
 

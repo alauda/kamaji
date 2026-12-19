@@ -53,14 +53,11 @@ func agentContainerResources(t *testing.T, tcp *kamajiv1alpha1.TenantControlPlan
 	return ds.Spec.Template.Spec.Containers[0].Resources
 }
 
-// TestAgentResources_Unset asserts the previous behaviour is preserved: with no
-// Resources declared the container carries neither requests nor limits, leaving
-// the Pod BestEffort exactly as before this field existed.
 func TestAgentResources_Unset(t *testing.T) {
 	got := agentContainerResources(t, agentTCP(nil))
 
-	if got.Requests != nil {
-		t.Errorf("requests = %v, want nil when Resources is unset", got.Requests)
+	if got.Requests.Cpu().String() != "40m" || got.Requests.Memory().String() != "50Mi" {
+		t.Errorf("requests = %v, want 40m CPU, 50Mi memory", got.Requests)
 	}
 
 	if got.Limits != nil {
@@ -108,6 +105,10 @@ func TestAgentResources_RequestsOnly(t *testing.T) {
 
 	if cpu := got.Requests[corev1.ResourceCPU]; cpu.String() != "100m" {
 		t.Errorf("cpu request = %q, want 100m", cpu.String())
+	}
+
+	if _, ok := got.Requests[corev1.ResourceMemory]; ok {
+		t.Error("explicit requests must not be merged with default memory")
 	}
 
 	if got.Limits != nil {

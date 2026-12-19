@@ -27,6 +27,7 @@ type KubernetesDeploymentResource struct {
 	KineContainerImage string
 	// See the builder.Deployment fields.
 	TerminationGracePeriodSeconds *int64
+	PriorityClassName             string
 	APIServerLivenessProbePath    string
 	ImagePullPolicy               corev1.PullPolicy
 }
@@ -79,6 +80,7 @@ func (r *KubernetesDeploymentResource) mutate(ctx context.Context, tenantControl
 			KineContainerImage:            r.KineContainerImage,
 			DataStoreOverrides:            r.DataStoreOverrides,
 			TerminationGracePeriodSeconds: r.TerminationGracePeriodSeconds,
+			PriorityClassName:             r.PriorityClassName,
 			APIServerLivenessProbePath:    r.APIServerLivenessProbePath,
 			ImagePullPolicy:               r.ImagePullPolicy,
 		}).Build(ctx, r.resource, *tenantControlPlane)
