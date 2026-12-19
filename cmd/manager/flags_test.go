@@ -24,6 +24,34 @@ func TestControlPlanePriorityClassFlag(t *testing.T) {
 	}
 }
 
+func TestLeaderElectionFlags(t *testing.T) {
+	testCases := []struct {
+		name         string
+		flag         string
+		wantDefault  time.Duration
+		wantOverride time.Duration
+	}{
+		{name: "lease duration", flag: "leader-elect-lease-duration", wantDefault: 60 * time.Second, wantOverride: 90 * time.Second},
+		{name: "renew deadline", flag: "leader-elect-renew-deadline", wantDefault: 40 * time.Second, wantOverride: 50 * time.Second},
+		{name: "retry period", flag: "leader-elect-retry-period", wantDefault: 15 * time.Second, wantOverride: 10 * time.Second},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := NewCmd(runtime.NewScheme()).Flags()
+			if got, err := flags.GetDuration(tc.flag); err != nil || got != tc.wantDefault {
+				t.Fatalf("default --%s = %s, error = %v, want %s", tc.flag, got, err, tc.wantDefault)
+			}
+			if err := flags.Parse([]string{"--" + tc.flag + "=" + tc.wantOverride.String()}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := flags.GetDuration(tc.flag); err != nil || got != tc.wantOverride {
+				t.Fatalf("configured --%s = %s, error = %v, want %s", tc.flag, got, err, tc.wantOverride)
+			}
+		})
+	}
+}
+
 func TestCheckCertificateValidityPeriods(t *testing.T) {
 	const day = 24 * time.Hour
 
