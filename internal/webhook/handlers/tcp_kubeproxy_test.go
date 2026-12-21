@@ -79,6 +79,24 @@ var _ = Describe("TCP kube-proxy mode Validation Webhook", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("v1.31"))
 		})
+
+		It("should deny nftables when the kube-proxy image tag is older than v1.31", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Addons.KubeProxy = &kamajiv1alpha1.AddonSpec{ImageTag: "v1.30.9"}
+
+			_, err := handler.OnCreate(tcp)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("v1.31"))
+		})
+
+		It("should allow nftables when the kube-proxy image tag supports it", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Kubernetes.Version = "v1.30.9"
+			tcp.Spec.Addons.KubeProxy = &kamajiv1alpha1.AddonSpec{ImageTag: "v1.31.0"}
+
+			_, err := handler.OnCreate(tcp)(ctx, admission.Request{})
+			Expect(err).ToNot(HaveOccurred())
+		})
 	})
 
 	Context("on update", func() {
@@ -140,10 +158,73 @@ var _ = Describe("TCP kube-proxy mode Validation Webhook", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("should allow fixing a legacy invalid annotation", func() {
+		It("should allow fixing a legacy invalid annotation to iptables", func() {
+			setMode(tcp, "ntfs")
+			oldTCP := tcp.DeepCopy()
+			setMode(tcp, "iptables")
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should deny fixing a legacy invalid annotation to a non-default mode", func() {
 			setMode(tcp, "ntfs")
 			oldTCP := tcp.DeepCopy()
 			setMode(tcp, "ipvs")
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("immutable"))
+			Expect(err.Error()).To(ContainSubstring("iptables"))
+		})
+
+		It("should allow fixing an nftables annotation unsupported by the previous version to iptables", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Kubernetes.Version = "v1.30.9"
+			oldTCP := tcp.DeepCopy()
+			setMode(tcp, "iptables")
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should deny enabling a previously unsupported nftables annotation by upgrading the version", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Kubernetes.Version = "v1.30.9"
+			oldTCP := tcp.DeepCopy()
+			tcp.Spec.Kubernetes.Version = "v1.31.0"
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("immutable"))
+		})
+
+		It("should deny changing the kube-proxy image tag to an unsupported version for nftables", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Addons.KubeProxy = &kamajiv1alpha1.AddonSpec{ImageTag: "v1.31.0"}
+			oldTCP := tcp.DeepCopy()
+			tcp.Spec.Addons.KubeProxy.ImageTag = "v1.30.9"
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("v1.31"))
+		})
+
+		It("should allow changing an unrelated field while nftables and its version stay valid", func() {
+			setMode(tcp, "nftables")
+			tcp.Spec.Addons.KubeProxy = &kamajiv1alpha1.AddonSpec{ImageTag: "v1.31.0"}
+			oldTCP := tcp.DeepCopy()
+			replicas := int32(3)
+			tcp.Spec.ControlPlane.Deployment.Replicas = &replicas
+
+			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should allow explicitly switching from iptables to removing the annotation", func() {
+			setMode(tcp, "iptables")
+			oldTCP := tcp.DeepCopy()
+			delete(tcp.Annotations, kamajiv1alpha1.KubeProxyModeAnnotation)
 
 			_, err := handler.OnUpdate(tcp, oldTCP)(ctx, admission.Request{})
 			Expect(err).ToNot(HaveOccurred())

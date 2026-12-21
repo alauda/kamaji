@@ -20,7 +20,6 @@ const (
 	KubeProxyServiceAccountName     = proxy.KubeProxyServiceAccountName
 	KubeProxyConfigMapRoleName      = proxy.KubeProxyConfigMapRoleName
 	KubeProxyConfigMap              = constants.KubeProxyConfigMap
-	KubeProxyConfigMapKey           = constants.KubeProxyConfigMapKey
 
 	CoreDNSName                   = constants.CoreDNSDeploymentName
 	CoreDNSServiceName            = "kube-dns"

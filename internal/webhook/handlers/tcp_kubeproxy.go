@@ -44,18 +44,22 @@ func (t TenantControlPlaneKubeProxyMode) OnUpdate(newObject, oldObject runtime.O
 			return nil, nil
 		}
 
-		if previousTCP.GetAnnotations()[kamajiv1alpha1.KubeProxyModeAnnotation] == tcp.GetAnnotations()[kamajiv1alpha1.KubeProxyModeAnnotation] {
-			return nil, nil
-		}
-
 		mode, err := validateKubeProxyMode(tcp)
 		if err != nil {
 			return nil, err
 		}
 
-		previousMode, err := kubeadm.KubeProxyModeFromAnnotations(previousTCP.GetAnnotations())
+		previousMode, err := validateKubeProxyMode(previousTCP)
 		if err != nil {
-			// A legacy invalid annotation was never applied; allow fixing it.
+			// The previous annotation was invalid or unsupported for the
+			// previous kube-proxy version, so it was never applied and the
+			// effective mode is the default, iptables. Only allow repairing it
+			// to that default.
+			if mode != kubeproxyconfig.ProxyMode(kubeadm.KubeProxyModeIPTables) {
+				return nil, fmt.Errorf("%s: kube-proxy mode is immutable after creation, cannot change from default %q to %q",
+					kamajiv1alpha1.KubeProxyModeAnnotation, kubeadm.KubeProxyModeIPTables, mode)
+			}
+
 			return nil, nil
 		}
 
@@ -74,9 +78,18 @@ func validateKubeProxyMode(tcp *kamajiv1alpha1.TenantControlPlane) (kubeproxycon
 		return "", err
 	}
 
-	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, tcp.Spec.Kubernetes.Version); err != nil {
+	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, kubeProxyVersion(tcp)); err != nil {
 		return "", err
 	}
 
 	return mode, nil
+}
+
+func kubeProxyVersion(tcp *kamajiv1alpha1.TenantControlPlane) string {
+	imageTag := ""
+	if tcp.Spec.Addons.KubeProxy != nil {
+		imageTag = tcp.Spec.Addons.KubeProxy.ImageTag
+	}
+
+	return kubeadm.KubeProxyVersion(tcp.Spec.Kubernetes.Version, imageTag)
 }

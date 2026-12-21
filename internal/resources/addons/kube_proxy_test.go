@@ -7,9 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
@@ -49,78 +47,32 @@ func TestKubeProxyDecodeManifestsRejectsUnsupportedNFTablesVersion(t *testing.T)
 	}
 }
 
-func kubeProxyConfigData(mode string) map[string]string {
-	modeLine := ""
-	if mode != "" {
-		modeLine = "mode: " + mode + "\n"
-	}
-
-	return map[string]string{
-		"config.conf": "apiVersion: kubeproxy.config.k8s.io/v1alpha1\nkind: KubeProxyConfiguration\n" + modeLine,
-	}
-}
-
-func TestKubeProxyValidateModeUnchanged(t *testing.T) {
-	ctx := t.Context()
-
-	newKubeProxy := func(mode string) *KubeProxy {
-		return &KubeProxy{
-			configMap: &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kube-proxy",
-					Namespace: "kube-system",
-				},
-				Data: kubeProxyConfigData(mode),
+func TestKubeProxyDecodeManifestsUsesEffectiveKubeProxyImageVersion(t *testing.T) {
+	newTCP := func(kubernetesVersion, imageTag string) *kamajiv1alpha1.TenantControlPlane {
+		tcp := &kamajiv1alpha1.TenantControlPlane{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{kamajiv1alpha1.KubeProxyModeAnnotation: "nftables"},
 			},
 		}
+		tcp.Spec.Kubernetes.Version = kubernetesVersion
+		tcp.Spec.Addons.KubeProxy = &kamajiv1alpha1.AddonSpec{
+			ImageTag: imageTag,
+		}
+
+		return tcp
 	}
 
-	t.Run("first deployment", func(t *testing.T) {
-		tenant := fake.NewClientBuilder().Build()
+	t.Run("rejects an older kube-proxy image tag", func(t *testing.T) {
+		tcp := newTCP("v1.36.4", "v1.30.9")
 
-		if err := newKubeProxy("ipvs").validateKubeProxyModeUnchanged(ctx, tenant); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("same mode", func(t *testing.T) {
-		existing := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy", Namespace: "kube-system"},
-			Data:       kubeProxyConfigData("ipvs"),
-		}
-		tenant := fake.NewClientBuilder().WithObjects(existing).Build()
-
-		if err := newKubeProxy("ipvs").validateKubeProxyModeUnchanged(ctx, tenant); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("empty existing mode equals iptables", func(t *testing.T) {
-		existing := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy", Namespace: "kube-system"},
-			Data:       kubeProxyConfigData(""),
-		}
-		tenant := fake.NewClientBuilder().WithObjects(existing).Build()
-
-		if err := newKubeProxy("iptables").validateKubeProxyModeUnchanged(ctx, tenant); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("changed mode", func(t *testing.T) {
-		existing := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy", Namespace: "kube-system"},
-			Data:       kubeProxyConfigData("iptables"),
-		}
-		tenant := fake.NewClientBuilder().WithObjects(existing).Build()
-
-		err := newKubeProxy("ipvs").validateKubeProxyModeUnchanged(ctx, tenant)
+		err := (&KubeProxy{}).decodeManifests(t.Context(), tcp)
 		if err == nil {
-			t.Fatal("expected an error when changing the deployed kube-proxy mode")
+			t.Fatal("expected an error when the kube-proxy image tag does not support nftables")
 		}
 
-		if !strings.Contains(err.Error(), "immutable") || !strings.Contains(err.Error(), kamajiv1alpha1.KubeProxyModeAnnotation) {
-			t.Fatalf("error should explain the immutability and name the annotation, got: %v", err)
+		if !strings.Contains(err.Error(), "v1.31") {
+			t.Fatalf("error should mention the minimum kube-proxy version, got: %v", err)
 		}
 	})
+
 }
