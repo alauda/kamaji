@@ -88,18 +88,22 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
 行为：
 
 - Kamaji 生成 kube-proxy 清单时读取 TCP 注解，校验后写入 kubeadm `ClusterConfiguration.ComponentConfigs` 中的 `KubeProxyConfiguration.Mode`，再生成 `kube-system/kube-proxy` ConfigMap。
-- kube-proxy 检测到挂载的配置文件变化后会退出，DaemonSet 自动重启 Pod 并按新模式启动；控制面不滚动。
-- 非法值在该 addon 的调谐中返回错误，日志写明注解名和合法取值；已有 kube-proxy ConfigMap 不被改动。
-- 当前 provider 只新增/覆盖 KCP 注解，不会删除 KCP 上已移除的注解；删除 KCP 注解后需同时删除 TCP 上的注解，或显式设置为 `iptables`，才会回退默认模式。
+- 模式只在创建集群时设置，部署后不可更改：
+  - TCP 准入 webhook 在创建时校验模式值和 Kubernetes 版本；更新时拒绝任何改变生效模式的注解变更（含删除注解回退 `iptables`）。未设置注解与显式设置 `iptables` 为同一模式，可互换。
+  - kube-proxy addon 调谐时也做同样校验，并与租户集群已有的 `kube-system/kube-proxy` ConfigMap 中的模式比对；不一致时报错且不修改 ConfigMap。存量非法注解允许改为合法值以便恢复。
+  - 需要修改模式只能新建集群。
+- `nftables` 要求 Kubernetes v1.31 及以上（v1.31 起默认启用，v1.33 GA），低版本在准入 webhook 和 addon 调谐时均报错并提示最低版本。
+- 非法值在准入 webhook 和 addon 调谐中都会报错，写明注解名和合法取值。
+- 当前 provider 只新增/覆盖 KCP 注解，不会删除 KCP 上已移除的注解；存量集群删除 KCP 注解后仍保留原模式。
 
-限制：Kamaji 只能校验模式值本身，无法从管理集群检查 worker 节点的内核支持（`ip_vs`/ipset、nft）或 kube-proxy 镜像是否带 `nft`；节点或镜像不支持时 kube-proxy Pod 会启动失败。`ipvs` 自 Kubernetes 1.35 起 deprecated，1.40 默认禁用、1.43 移除；ACP 4.5 的 kube-proxy 镜像不带 `nft`，使用 `nftables` 前需先确认镜像。
+限制：Kamaji 只能校验模式值和 Kubernetes 版本，无法从管理集群检查 worker 节点的内核支持（`ip_vs`/ipset、nft）或 kube-proxy 镜像是否带 `nft`；节点或镜像不支持时 kube-proxy Pod 会启动失败。`ipvs` 自 Kubernetes 1.35 起 deprecated，1.40 默认禁用、1.43 移除；ACP 4.5 的 kube-proxy 镜像不带 `nft`，使用 `nftables` 前需先确认镜像。
 
 ## 4. 升级影响
 
 - 插件升级到本版本并设置上述参数后，Kamaji 会为每个存量 TCP 重新生成控制面 Deployment，§3.2 至 §3.4 会改变 Pod 模板，所有 HCP 控制面滚动一次。需在维护窗口内升级插件。
 - §3.1 不触发滚动，存量证书和 kubeconfig 按 §3.1 所述在轮转时更新。
 - 在本版本上去掉参数后恢复默认值，触发一次控制面滚动。
-- 修改 `cpaas.io/kube-proxy-mode` 只更新租户集群的 kube-proxy ConfigMap 并重启 kube-proxy Pod，不滚动控制面；不设置注解的存量集群保持 `iptables`。
+- `cpaas.io/kube-proxy-mode` 只在创建集群时生效，部署后修改会被 TCP 准入 webhook 拒绝，不触发控制面滚动；不设置注解的存量集群保持 `iptables`。
 - 回退到上游镜像时，探针路径和拉取策略恢复上游默认；上游不写 `terminationGracePeriodSeconds`，存量 Deployment 保留 135 秒，需要手动改回。
 - 两种回退方式下，已签发的 10 年证书都继续有效。
 
@@ -111,7 +115,7 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
 | §3.2 | 检查控制面 Deployment 的 `terminationGracePeriodSeconds` 为 135；启用 K3 参数后滚动控制面，观察客户端请求失败和 Pod 退出时间 |
 | §3.3 | 检查 kube-apiserver liveness 探针路径；停掉一个 etcd 成员或注入网络延迟，确认 kube-apiserver 不因 liveness 失败重启 |
 | §3.4 | 检查三类容器的 `imagePullPolicy`；镜像已在节点上时断开镜像仓库，删除控制面 Pod 后能正常重建 |
-| §3.5 | 单测覆盖默认值、`iptables`、`ipvs`、`nftables` 和非法值；新建集群后检查 `kube-system/kube-proxy` ConfigMap 的 `mode` 和 kube-proxy Pod 日志（`Using ipvs Proxier` 等） |
+| §3.5 | 单测覆盖默认值、`iptables`、`ipvs`、`nftables`、非法值、`nftables` 版本下限、部署后修改被 webhook 和调谐拒绝；新建集群后检查 `kube-system/kube-proxy` ConfigMap 的 `mode` 和 kube-proxy Pod 日志（`Using ipvs Proxier` 等） |
 | 全部 | 单元测试覆盖默认值下三个定制字段与上游一致；整份 Deployment 与上游的比对在部署验证中进行 |
 
 ## 6. 不在本仓库处理的需求

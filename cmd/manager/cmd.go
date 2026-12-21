@@ -349,6 +349,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 					handlers.TenantControlPlaneDNS{},
 					handlers.TenantControlPlaneName{},
 					handlers.TenantControlPlaneVersion{},
+					handlers.TenantControlPlaneKubeProxyMode{},
 					handlers.TenantControlPlaneDataStore{Client: mgr.GetClient()},
 					handlers.TenantControlPlaneReservedContainerNames{},
 					handlers.TenantControlPlaneDeployment{

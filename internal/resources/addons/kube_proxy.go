@@ -147,6 +147,12 @@ func (k *KubeProxy) CreateOrUpdate(ctx context.Context, tcp *kamajiv1alpha1.Tena
 		return controllerutil.OperationResultNone, err
 	}
 
+	if err = k.validateKubeProxyModeUnchanged(ctx, tenantClient); err != nil {
+		logger.Error(err, "kube-proxy mode validation failed")
+
+		return controllerutil.OperationResultNone, err
+	}
+
 	var operationResult controllerutil.OperationResult
 
 	reconciliationResult := controllerutil.OperationResultNone
@@ -318,9 +324,44 @@ func (k *KubeProxy) mutateDaemonSet(ctx context.Context, tenantClient client.Cli
 	return controllerutil.OperationResultNone, tenantClient.Patch(ctx, k.daemonSet, client.Apply, client.FieldOwner("kamaji"), client.ForceOwnership)
 }
 
+// validateKubeProxyModeUnchanged rejects kube-proxy mode changes once the
+// addon has been deployed. The mode is only configurable when the cluster is
+// created; running kube-proxy Pods do not reload a changed ConfigMap.
+func (k *KubeProxy) validateKubeProxyModeUnchanged(ctx context.Context, tenantClient client.Client) error {
+	existing := &corev1.ConfigMap{}
+	if err := tenantClient.Get(ctx, client.ObjectKeyFromObject(k.configMap), existing); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil
+		}
+
+		return err
+	}
+
+	existingMode, err := kubeadm.KubeProxyModeFromConfigMapData(existing.Data)
+	if err != nil {
+		return fmt.Errorf("unable to read the existing kube-proxy mode: %w", err)
+	}
+
+	desiredMode, err := kubeadm.KubeProxyModeFromConfigMapData(k.configMap.Data)
+	if err != nil {
+		return fmt.Errorf("unable to read the desired kube-proxy mode: %w", err)
+	}
+
+	if existingMode != desiredMode {
+		return fmt.Errorf("kube-proxy mode is immutable after deployment: existing %q, requested %q (%s)",
+			existingMode, desiredMode, kamajiv1alpha1.KubeProxyModeAnnotation)
+	}
+
+	return nil
+}
+
 func (k *KubeProxy) decodeManifests(ctx context.Context, tcp *kamajiv1alpha1.TenantControlPlane) error {
 	mode, err := kubeadm.KubeProxyModeFromAnnotations(tcp.GetAnnotations())
 	if err != nil {
+		return err
+	}
+
+	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, tcp.Spec.Kubernetes.Version); err != nil {
 		return err
 	}
 

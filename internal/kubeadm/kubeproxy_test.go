@@ -127,3 +127,86 @@ func TestSetKubeProxyModeRequiresComponentConfig(t *testing.T) {
 		t.Fatal("expected an error when the kube-proxy component config is missing")
 	}
 }
+
+func TestValidateKubeProxyModeForVersion(t *testing.T) {
+	testCases := []struct {
+		name    string
+		mode    kubeproxyconfig.ProxyMode
+		version string
+		wantErr bool
+	}{
+		{name: "iptables without version", mode: KubeProxyModeIPTables},
+		{name: "ipvs on older version", mode: KubeProxyModeIPVS, version: "v1.28.15"},
+		{name: "nftables below v1.31", mode: KubeProxyModeNFTables, version: "v1.30.9", wantErr: true},
+		{name: "nftables alpha version", mode: KubeProxyModeNFTables, version: "v1.29.0", wantErr: true},
+		{name: "nftables beta default on", mode: KubeProxyModeNFTables, version: "v1.31.0"},
+		{name: "nftables v1.31 prerelease", mode: KubeProxyModeNFTables, version: "v1.31.0-acp.1"},
+		{name: "nftables GA", mode: KubeProxyModeNFTables, version: "v1.33.0"},
+		{name: "nftables with ACP version", mode: KubeProxyModeNFTables, version: "v1.36.4-acp.4"},
+		{name: "nftables with unparsable version", mode: KubeProxyModeNFTables, version: "latest", wantErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := ValidateKubeProxyModeForVersion(testCase.mode, testCase.version)
+			if testCase.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error for mode %q and version %q", testCase.mode, testCase.version)
+				}
+
+				if !strings.Contains(err.Error(), kamajiv1alpha1.KubeProxyModeAnnotation) {
+					t.Fatalf("error should name the annotation, got: %v", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestKubeProxyModeFromConfigMapData(t *testing.T) {
+	testCases := []struct {
+		name     string
+		data     map[string]string
+		expected kubeproxyconfig.ProxyMode
+		wantErr  bool
+	}{
+		{
+			name:     "ipvs",
+			data:     map[string]string{KubeProxyConfigMapKey: "apiVersion: kubeproxy.config.k8s.io/v1alpha1\nkind: KubeProxyConfiguration\nmode: ipvs\n"},
+			expected: KubeProxyModeIPVS,
+		},
+		{
+			name:     "empty mode defaults to iptables",
+			data:     map[string]string{KubeProxyConfigMapKey: "apiVersion: kubeproxy.config.k8s.io/v1alpha1\nkind: KubeProxyConfiguration\n"},
+			expected: KubeProxyModeIPTables,
+		},
+		{name: "missing key", data: map[string]string{}, wantErr: true},
+		{name: "invalid yaml", data: map[string]string{KubeProxyConfigMapKey: "\t"}, wantErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mode, err := KubeProxyModeFromConfigMapData(testCase.data)
+			if testCase.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got mode %q", mode)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if mode != testCase.expected {
+				t.Fatalf("expected mode %q, got %q", testCase.expected, mode)
+			}
+		})
+	}
+}
