@@ -8,6 +8,10 @@ const (
 	// Tenant Control Plane objects to prevent the controller from processing such a resource.
 	PausedReconciliationAnnotation = "kamaji.clastix.io/paused"
 
+	// KubeProxyModeAnnotation sets the kube-proxy proxy mode in the Tenant Cluster.
+	// Supported values are iptables, ipvs and nftables; when unset or empty, iptables is used.
+	KubeProxyModeAnnotation = "cpaas.io/kube-proxy-mode"
+
 	// DefaultKubernetesVersion is the default Kubernetes version used in e2e tests.
 	DefaultKubernetesVersion = "v1.37.0"
 

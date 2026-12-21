@@ -2,7 +2,7 @@
 
 ## 1. 结论
 
-本仓库以上游 tag `26.12.3-edge`（`43caf862`）为基线，在分支 `dev/26.12.3-edge` 上做四项改造，供重新提供的 Hosted Control Plane Cluster Provider 插件使用（需求来源：`cluster-api-control-plane-provider-kamaji` 仓库 `docs/acp-hcp-poc/deploy-k8s-1.36.md` 第 3.1、12 节）：
+本仓库以上游 tag `26.12.3-edge`（`43caf862`）为基线，在分支 `dev/26.12.3-edge` 上做五项改造，供重新提供的 Hosted Control Plane Cluster Provider 插件使用（需求来源：`cluster-api-control-plane-provider-kamaji` 仓库 `docs/acp-hcp-poc/deploy-k8s-1.36.md` 第 3.1、12 节）：
 
 | # | 改造 | 对应需求 | 上游现状 |
 |---|---|---|---|
@@ -10,12 +10,14 @@
 | 2 | 控制面 Pod 的 `terminationGracePeriodSeconds` 可配置 | K4 | 无该字段，使用默认 30 秒 |
 | 3 | kube-apiserver liveness 探针路径可配置 | K5 | 固定为 `/livez`，包含 etcd 检查 |
 | 4 | 控制面镜像拉取策略可配置 | K7 | kube-apiserver、kine、konnectivity-server 固定为 `Always` |
+| 5 | kube-proxy 模式可按集群配置为 `iptables`、`ipvs` 或 `nftables` | 按集群选择 CNI/代理模式 | kube-proxy addon 只支持镜像仓库和 tag，模式固定为 kubeadm 默认的 `iptables` |
 
-四项都通过 **Kamaji 管理器启动参数**提供，默认值保持上游行为，由插件 chart 设置 ACP 取值。不修改 `TenantControlPlane`（TCP）CRD，Kamaji provider 不需要为此改动。
+前四项通过 **Kamaji 管理器启动参数**提供，默认值保持上游行为，由插件 chart 设置 ACP 取值。第五项按集群区分，通过注解 `cpaas.io/kube-proxy-mode` 配置；Kamaji provider 已把 `KamajiControlPlane`（KCP）的注解透传到 TCP，不需要为此改 provider 代码。五项都不修改 `TenantControlPlane`（TCP）CRD。
 
 ## 2. 设计原则
 
 - **配置入口放在 Kamaji 启动参数，不加 TCP 字段**：四项取值在一个 global 内对所有 HCP 集群相同，不需要按集群区分。加 TCP 字段需要同步升级 CRD，provider 也要基于新的 Kamaji API 重新构建；否则 provider 用旧结构体更新 TCP 时会丢弃新字段。
+- **按集群区分的配置用 TCP 注解**：kube-proxy 模式随所选 CNI 不同，无法用全局参数；同样不加 TCP 字段，Kamaji 从 TCP 注解读取，KCP 上设置的注解由 provider 透传。
 - **默认值等于上游行为**：不设置新参数时，生成的控制面 Deployment 与上游 `26.12.3-edge` 完全一致。
 - **便于 rebase**：证书有效期、控制面 Deployment 三项各一个提交，改动集中在 kubeadm 配置生成和控制面 Deployment 构建两处，便于跟进后续上游版本。可在上游接受的项（如探针路径、拉取策略）后续尝试回馈社区。
 
@@ -79,11 +81,25 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
 
 目的：global 镜像仓库不可用时，控制面 Pod 重建不因拉取镜像失败而阻塞。
 
+### 3.5 kube-proxy 模式
+
+注解 `cpaas.io/kube-proxy-mode` 设置在 `KamajiControlPlane` 上（也可直接设置在 TCP 上），取值 `iptables`、`ipvs`、`nftables`；未设置或为空时固定为 `iptables`，与上游默认一致。`ntfs` 不是 kube-proxy 的模式名，按非法值报错。
+
+行为：
+
+- Kamaji 生成 kube-proxy 清单时读取 TCP 注解，校验后写入 kubeadm `ClusterConfiguration.ComponentConfigs` 中的 `KubeProxyConfiguration.Mode`，再生成 `kube-system/kube-proxy` ConfigMap。
+- kube-proxy 检测到挂载的配置文件变化后会退出，DaemonSet 自动重启 Pod 并按新模式启动；控制面不滚动。
+- 非法值在该 addon 的调谐中返回错误，日志写明注解名和合法取值；已有 kube-proxy ConfigMap 不被改动。
+- 当前 provider 只新增/覆盖 KCP 注解，不会删除 KCP 上已移除的注解；删除 KCP 注解后需同时删除 TCP 上的注解，或显式设置为 `iptables`，才会回退默认模式。
+
+限制：Kamaji 只能校验模式值本身，无法从管理集群检查 worker 节点的内核支持（`ip_vs`/ipset、nft）或 kube-proxy 镜像是否带 `nft`；节点或镜像不支持时 kube-proxy Pod 会启动失败。`ipvs` 自 Kubernetes 1.35 起 deprecated，1.40 默认禁用、1.43 移除；ACP 4.5 的 kube-proxy 镜像不带 `nft`，使用 `nftables` 前需先确认镜像。
+
 ## 4. 升级影响
 
 - 插件升级到本版本并设置上述参数后，Kamaji 会为每个存量 TCP 重新生成控制面 Deployment，§3.2 至 §3.4 会改变 Pod 模板，所有 HCP 控制面滚动一次。需在维护窗口内升级插件。
 - §3.1 不触发滚动，存量证书和 kubeconfig 按 §3.1 所述在轮转时更新。
 - 在本版本上去掉参数后恢复默认值，触发一次控制面滚动。
+- 修改 `cpaas.io/kube-proxy-mode` 只更新租户集群的 kube-proxy ConfigMap 并重启 kube-proxy Pod，不滚动控制面；不设置注解的存量集群保持 `iptables`。
 - 回退到上游镜像时，探针路径和拉取策略恢复上游默认；上游不写 `terminationGracePeriodSeconds`，存量 Deployment 保留 135 秒，需要手动改回。
 - 两种回退方式下，已签发的 10 年证书都继续有效。
 
@@ -95,6 +111,7 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
 | §3.2 | 检查控制面 Deployment 的 `terminationGracePeriodSeconds` 为 135；启用 K3 参数后滚动控制面，观察客户端请求失败和 Pod 退出时间 |
 | §3.3 | 检查 kube-apiserver liveness 探针路径；停掉一个 etcd 成员或注入网络延迟，确认 kube-apiserver 不因 liveness 失败重启 |
 | §3.4 | 检查三类容器的 `imagePullPolicy`；镜像已在节点上时断开镜像仓库，删除控制面 Pod 后能正常重建 |
+| §3.5 | 单测覆盖默认值、`iptables`、`ipvs`、`nftables` 和非法值；新建集群后检查 `kube-system/kube-proxy` ConfigMap 的 `mode` 和 kube-proxy Pod 日志（`Using ipvs Proxier` 等） |
 | 全部 | 单元测试覆盖默认值下三个定制字段与上游一致；整份 Deployment 与上游的比对在部署验证中进行 |
 
 ## 6. 不在本仓库处理的需求

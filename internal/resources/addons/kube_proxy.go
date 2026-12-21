@@ -319,6 +319,11 @@ func (k *KubeProxy) mutateDaemonSet(ctx context.Context, tenantClient client.Cli
 }
 
 func (k *KubeProxy) decodeManifests(ctx context.Context, tcp *kamajiv1alpha1.TenantControlPlane) error {
+	mode, err := kubeadm.KubeProxyModeFromAnnotations(tcp.GetAnnotations())
+	if err != nil {
+		return err
+	}
+
 	tcpClient, config, err := resources.GetKubeadmManifestDeps(ctx, k.Client, tcp)
 	if err != nil {
 		return fmt.Errorf("unable to create manifests dependencies: %w", err)
@@ -336,6 +341,10 @@ func (k *KubeProxy) decodeManifests(ctx context.Context, tcp *kamajiv1alpha1.Ten
 		config.Parameters.KubeProxyOptions.Tag = tcp.Spec.Addons.KubeProxy.ImageTag
 	} else {
 		config.Parameters.KubeProxyOptions.Tag = tcp.Spec.Kubernetes.Version
+	}
+
+	if err = kubeadm.SetKubeProxyMode(config, mode); err != nil {
+		return fmt.Errorf("unable to set kube-proxy mode: %w", err)
 	}
 
 	manifests, err := kubeadm.AddKubeProxy(tcpClient, config)
