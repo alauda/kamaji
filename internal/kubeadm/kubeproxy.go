@@ -43,15 +43,15 @@ func KubeProxyModeFromAnnotations(annotations map[string]string) (kubeproxyconfi
 	}
 }
 
-// KubeProxyVersion resolves the effective kube-proxy version: an explicit
-// kube-proxy image tag takes precedence, otherwise the tenant Kubernetes
-// version is used.
-func KubeProxyVersion(kubernetesVersion, imageTag string) string {
-	if imageTag != "" {
-		return imageTag
+// KubeProxyVersionForTCP resolves the effective kube-proxy version for the
+// TenantControlPlane: an explicit kube-proxy image tag takes precedence when
+// the addon is enabled, otherwise the tenant Kubernetes version is used.
+func KubeProxyVersionForTCP(tcp *kamajiv1alpha1.TenantControlPlane) string {
+	if tcp.Spec.Addons.KubeProxy != nil && tcp.Spec.Addons.KubeProxy.ImageTag != "" {
+		return tcp.Spec.Addons.KubeProxy.ImageTag
 	}
 
-	return kubernetesVersion
+	return tcp.Spec.Kubernetes.Version
 }
 
 // ValidateKubeProxyModeForVersion rejects kube-proxy modes that the effective

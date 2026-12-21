@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
@@ -74,5 +78,40 @@ func TestKubeProxyDecodeManifestsUsesEffectiveKubeProxyImageVersion(t *testing.T
 			t.Fatalf("error should mention the minimum kube-proxy version, got: %v", err)
 		}
 	})
+}
 
+func TestKubeProxyMutateConfigMapOverwritesDriftedData(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("adding corev1 to scheme: %v", err)
+	}
+
+	existing := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "kube-proxy", Namespace: "kube-system"},
+		Data:       map[string]string{"config.conf": "mode: iptables\n"},
+	}
+	tenant := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing).Build()
+
+	k := &KubeProxy{
+		configMap: &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "kube-proxy",
+				Namespace: "kube-system",
+			},
+			Data: map[string]string{"config.conf": "mode: ipvs\n"},
+		},
+	}
+
+	if _, err := k.mutateConfigMap(t.Context(), tenant); err != nil {
+		t.Fatalf("mutateConfigMap: %v", err)
+	}
+
+	updated := &corev1.ConfigMap{}
+	if err := tenant.Get(t.Context(), types.NamespacedName{Name: "kube-proxy", Namespace: "kube-system"}, updated); err != nil {
+		t.Fatalf("getting reconciled ConfigMap: %v", err)
+	}
+
+	if got := updated.Data["config.conf"]; got != "mode: ipvs\n" {
+		t.Fatalf("expected drifted ConfigMap data to be restored, got %q", got)
+	}
 }

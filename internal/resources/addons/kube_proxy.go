@@ -324,12 +324,7 @@ func (k *KubeProxy) decodeManifests(ctx context.Context, tcp *kamajiv1alpha1.Ten
 		return err
 	}
 
-	imageTag := ""
-	if tcp.Spec.Addons.KubeProxy != nil {
-		imageTag = tcp.Spec.Addons.KubeProxy.ImageTag
-	}
-
-	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, kubeadm.KubeProxyVersion(tcp.Spec.Kubernetes.Version, imageTag)); err != nil {
+	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, kubeadm.KubeProxyVersionForTCP(tcp)); err != nil {
 		return err
 	}
 

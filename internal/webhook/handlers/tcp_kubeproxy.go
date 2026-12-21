@@ -78,18 +78,9 @@ func validateKubeProxyMode(tcp *kamajiv1alpha1.TenantControlPlane) (kubeproxycon
 		return "", err
 	}
 
-	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, kubeProxyVersion(tcp)); err != nil {
+	if err = kubeadm.ValidateKubeProxyModeForVersion(mode, kubeadm.KubeProxyVersionForTCP(tcp)); err != nil {
 		return "", err
 	}
 
 	return mode, nil
-}
-
-func kubeProxyVersion(tcp *kamajiv1alpha1.TenantControlPlane) string {
-	imageTag := ""
-	if tcp.Spec.Addons.KubeProxy != nil {
-		imageTag = tcp.Spec.Addons.KubeProxy.ImageTag
-	}
-
-	return kubeadm.KubeProxyVersion(tcp.Spec.Kubernetes.Version, imageTag)
 }

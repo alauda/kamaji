@@ -92,19 +92,23 @@ CA 轮转只在 TCP 调谐时检查，Kamaji 不按 CA 到期时间安排调谐�
   - TCP 准入 webhook 在创建和更新时校验模式值及 kube-proxy 有效版本；更新时拒绝任何改变生效模式的注解变更（含删除注解回退 `iptables`）。未设置注解与显式设置 `iptables` 为同一模式，可互换。
   - 存量非法值或当前版本不支持的注解视为从未生效（生效模式为默认 `iptables`），只允许修正为 `iptables` 或移除注解，不允许借修复改成 `ipvs`/`nftables`。
   - kube-proxy addon 调谐时也做同样的模式和有效版本校验，并始终按注解渲染 ConfigMap；租户侧手工修改 `kube-system/kube-proxy` 会在下一次调谐被覆盖回注解指定模式。
-  - 需要修改模式只能新建集群。
+  - 通过 `KamajiControlPlane` 设置时，部署后修改 KCP 注解不会被 KCP API 拒绝（provider 没有对应的 KCP 准入校验），但 provider 同步到 TCP 时会被 TCP 准入 webhook 拒绝，导致同步持续失败，并可能阻塞该 KCP 触发的其他 TCP 更新。`cpaas.io/kube-proxy-mode` 只能在创建集群时设置，部署后不要修改；需要更换模式只能重新创建集群。
 - `nftables` 要求 kube-proxy 有效版本 >= v1.31：`spec.addons.kubeProxy.imageTag` 非空时按该 tag，否则按 `spec.kubernetes.version`。上游 v1.29 为 alpha（需开启 feature gate）、v1.31 进入 beta（feature gate 默认开启，可不带额外开关使用 `nftables` 模式）、v1.33 GA；kube-proxy 默认模式在 v1.37 仍为 `iptables`。低版本在准入 webhook 和 addon 调谐时均报错并提示最低版本；`nftables` 下 `imageTag` 必须是可解析的版本号（如 `v1.31.0`、`v1.31.0-acp.1`），`latest` 等无法校验的 tag 会被拒绝。
 - 非法值在准入 webhook 和 addon 调谐中都会报错，写明注解名和合法取值。
 - 当前 provider 只新增/覆盖 KCP 注解，不会删除 KCP 上已移除的注解；存量集群删除 KCP 注解后仍保留原模式。
 
-限制：Kamaji 只能校验模式值和 kube-proxy 版本，无法从管理集群检查 worker 节点的内核支持（`ip_vs`/ipset、nft）或 kube-proxy 镜像内是否带 `nft`；节点或镜像不支持时 kube-proxy Pod 会启动失败。`ipvs` 自 Kubernetes 1.35 起 deprecated，1.40 默认禁用、1.43 移除；ACP 4.5 的 kube-proxy 镜像不带 `nft`，使用 `nftables` 前需先确认镜像。不可变保证由 TCP 准入 webhook 承担；删除或停用 webhook 需管理集群管理员权限，不属于保证范围。租户集群管理员直接修改租户内 kube-proxy ConfigMap 会被调谐覆盖，但其直接修改 DaemonSet/Pod 不属于管理面保证范围。
+限制：
+
+- `nftables` 需同时满足两项前置条件：kube-proxy 镜像内提供 `nft` 二进制且版本 >= 1.0.1（上游 v1.37.3 启动时校验）；worker 节点内核 >= 5.13（上游以此间接确认节点侧 nft 兼容）。设置非空 `KUBE_PROXY_NFTABLES_SKIP_KERNEL_VERSION_CHECK` 可跳过节点内核版本检查，但不代表节点侧 nft 兼容，仍需自行确认。ACP 4.5 的 kube-proxy 镜像不带 `nft`，使用 `nftables` 前需更换镜像并确认 worker 节点满足要求。
+- Kamaji 只能校验模式值和 kube-proxy 版本，无法从管理集群检查 worker 节点的内核支持（`ip_vs`/ipset、nft）或 kube-proxy 镜像内是否带 `nft`；节点或镜像不支持时 kube-proxy Pod 会启动失败。`ipvs` 自 Kubernetes 1.35 起 deprecated，1.40 默认禁用、1.43 移除。
+- 不可变保证由 TCP 准入 webhook 承担；删除或停用 webhook 需管理集群管理员权限，不属于保证范围。租户集群管理员直接修改租户内 kube-proxy ConfigMap 会被调谐覆盖，但其直接修改 DaemonSet/Pod 不属于管理面保证范围。
 
 ## 4. 升级影响
 
 - 插件升级到本版本并设置上述参数后，Kamaji 会为每个存量 TCP 重新生成控制面 Deployment，§3.2 至 §3.4 会改变 Pod 模板，所有 HCP 控制面滚动一次。需在维护窗口内升级插件。
 - §3.1 不触发滚动，存量证书和 kubeconfig 按 §3.1 所述在轮转时更新。
 - 在本版本上去掉参数后恢复默认值，触发一次控制面滚动。
-- `cpaas.io/kube-proxy-mode` 只在创建集群时生效，部署后修改会被 TCP 准入 webhook 拒绝，不触发控制面滚动；租户内手工改 kube-proxy ConfigMap 会被调谐覆盖回创建时模式；不设置注解的存量集群保持 `iptables`。
+- `cpaas.io/kube-proxy-mode` 只在创建集群时生效，部署后不要修改：直接修改 KCP 注解虽会通过 KCP API，但 provider 更新 TCP 时会被 TCP 准入 webhook 拒绝，持续同步失败并可能阻塞该 KCP 的其他 TCP 更新；不触发控制面滚动。租户内手工改 kube-proxy ConfigMap 会被调谐覆盖回创建时模式；不设置注解的存量集群保持 `iptables`。
 - 回退到上游镜像时，探针路径和拉取策略恢复上游默认；上游不写 `terminationGracePeriodSeconds`，存量 Deployment 保留 135 秒，需要手动改回。
 - 两种回退方式下，已签发的 10 年证书都继续有效。
 

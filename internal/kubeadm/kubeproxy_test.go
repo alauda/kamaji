@@ -173,20 +173,25 @@ func TestValidateKubeProxyModeForVersion(t *testing.T) {
 	}
 }
 
-func TestKubeProxyVersion(t *testing.T) {
+func TestKubeProxyVersionForTCP(t *testing.T) {
 	testCases := []struct {
-		name              string
-		kubernetesVersion string
-		imageTag          string
-		expected          string
+		name       string
+		kubernetes string
+		kubeProxy  *kamajiv1alpha1.AddonSpec
+		expected   string
 	}{
-		{name: "falls back to kubernetes version", kubernetesVersion: "v1.36.4", expected: "v1.36.4"},
-		{name: "explicit image tag wins", kubernetesVersion: "v1.36.4", imageTag: "v1.31.0", expected: "v1.31.0"},
+		{name: "disabled addon falls back to kubernetes version", kubernetes: "v1.36.4", expected: "v1.36.4"},
+		{name: "empty image tag falls back to kubernetes version", kubernetes: "v1.36.4", kubeProxy: &kamajiv1alpha1.AddonSpec{}, expected: "v1.36.4"},
+		{name: "explicit image tag wins", kubernetes: "v1.36.4", kubeProxy: &kamajiv1alpha1.AddonSpec{ImageTag: "v1.31.0"}, expected: "v1.31.0"},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if actual := KubeProxyVersion(testCase.kubernetesVersion, testCase.imageTag); actual != testCase.expected {
+			tcp := &kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.Kubernetes.Version = testCase.kubernetes
+			tcp.Spec.Addons.KubeProxy = testCase.kubeProxy
+
+			if actual := KubeProxyVersionForTCP(tcp); actual != testCase.expected {
 				t.Fatalf("expected version %q, got %q", testCase.expected, actual)
 			}
 		})
